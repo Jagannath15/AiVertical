@@ -42,7 +42,23 @@ RUN set -eux; \
 # Semgrep — pin version for reproducible builds.
 # Check https://pypi.org/project/semgrep/ for latest stable before upgrading.
 ARG SEMGREP_VERSION=1.186.0
-RUN pip3 install --no-cache-dir "semgrep==${SEMGREP_VERSION}" pytest --break-system-packages
+# Semgrep gets its own venv: it pins opentelemetry-api~=1.37 while fastapi
+# (needed by the chatbot tests below) requires >=1.44, so the two can't share
+# one environment. Only the `semgrep` CLI is used (scripts/scan_code.sh), so
+# a symlink onto PATH is all the pipeline needs.
+RUN python3 -m venv /opt/semgrep \
+    && /opt/semgrep/bin/pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}" \
+    && ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep
+
+# Test dependencies for the Run Tests stage. Same pins as
+# chatbot/requirements.txt and requirements-dev.txt - keep them in sync.
+# (uvicorn and sentence-transformers are not imported by any test.)
+RUN pip3 install --no-cache-dir --break-system-packages \
+        "pytest>=7.4.0" \
+        "httpx==0.29.0" \
+        "qdrant-client==1.20.0" \
+        "fastapi==0.165.2" \
+        "itsdangerous==2.2.0"
 
 # ── Back to unprivileged jenkins user ─────────────────────────────────────────
 USER jenkins
