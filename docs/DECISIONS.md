@@ -4,6 +4,32 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-08 — Streaming chatbot answers and non-Python AI review context
+
+Two features the v1 designs had deferred, built on request.
+
+### Streaming answers (`POST /api/ask/stream`)
+
+**Decision:** The LLM is called with `stream: true` (OpenAI-compatible server-sent events), and the endpoint returns newline-delimited JSON events: `meta` (sources) → `delta` (text pieces) → `done` (`ok`, `truncated`). `/api/ask` stays for non-browser clients.
+
+- **Same access checks, same status codes.** Both endpoints share one `prepare()` step (login, input limits, per-repo check, retrieval). It runs before the response starts, so a 401/403/400/503 is still a real HTTP status, never an error buried inside a 200 stream.
+- **NDJSON over POST, not `EventSource`:** `EventSource` can only send GET, which would put the question in the URL and in access logs.
+- **Time limits:** each read has a 60 s timeout, and the whole answer has a 180 s budget, so a slow trickle can't hold a worker thread forever.
+- **Failure handling:** if the LLM fails before any text, the user gets the same fallback message as the non-streaming path. If it fails mid-answer, the stream ends with `truncated: true` and the page says the answer was cut off; it never silently looks complete.
+- **Reverse proxies:** the response sets `X-Accel-Buffering: no` and `Cache-Control: no-store`. If you put a proxy other than nginx in front, turn off response buffering for `/api/ask/stream` there, or answers will arrive all at once.
+
+### Non-Python caller context for the AI review (`scripts/xlang_call_graph.py`)
+
+**Decision:** a stdlib-only, regex-based caller index for JS/TS, Go, Java/C#, Ruby and PHP, used next to the Python `ast` graph in `build_prompt`. Same rules as the Phase 3 design: **no new dependency** (this runs in the Jenkins PR pipeline next to live credentials) and **symbol-only context** (file paths and function names, never source).
+
+**Accepted imprecision (advisory context, like the Python graph):** calls are matched by bare name within one language family. A function's enclosing scope is the nearest preceding definition, since there's no end-of-function tracking. Ruby calls without parentheses or a receiver are missed. C/C++ and shell aren't indexed. Vendor/build directories, symlinks and files over 512 KB are skipped.
+
+**Checked on a real codebase** (expressjs/express, 142 files, indexed in 0.17 s): the first version missed the `obj.prop = function name()` style and treated `call(args, function () {` lines as definitions. Both were fixed, with regression tests, before landing.
+
+**Considered and rejected:** running CodeGraphContext in the PR pipeline. It's an Alpha-status tool, and that pipeline is exactly where the Phase 3 design kept third-party graph tooling out.
+
+---
+
 ## 2026-12-08 — Chatbot service (Plan B): access control, prompt injection, deployment shape
 
 **Decision:** The serving half of the chatbot (`scripts/chatbot_auth.py`, `chatbot_answer.py`, `chatbot_app.py`, `chatbot_server.py`, `chatbot/static/index.html`), as specified in `docs/superpowers/specs/2026-11-28-chatbot-design.md`, with these builder decisions:

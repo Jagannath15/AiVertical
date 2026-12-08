@@ -14,6 +14,7 @@ reindexing) is injected via `Services`, so the access-control logic here is
 tested without any network.
 """
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -21,11 +22,11 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from scripts.chatbot_answer import MAX_QUESTION_CHARS, MODES, answer_question, classify_question
+from scripts.chatbot_answer import MAX_QUESTION_CHARS, MODES, answer_question, classify_question, stream_answer
 from scripts.chatbot_auth import authorize_url, is_valid_username
 
 log = logging.getLogger("chatbot")
@@ -64,6 +65,7 @@ class Services:
     graph_query: Callable[[str, str, str], Optional[str]]  # repo_id, kind, ident
     reindex: Callable[[str], dict]                 # repo_id -> stats
     llm: Optional[Callable] = None
+    llm_stream: Optional[Callable] = None
 
 
 class AskRequest(BaseModel):
@@ -131,8 +133,11 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         user = _current_user(request)
         return {"user": user, "repos": sorted(user_repos(user))}
 
-    @app.post("/api/ask")
-    def ask(body: AskRequest, request: Request):
+    def prepare(body: AskRequest, request: Request) -> dict:
+        """Login, input and per-repo access checks, then retrieval - shared
+        by both ask endpoints so they can never drift apart. Raises
+        HTTPException, so the streaming endpoint fails with a real status
+        code before any streamed byte is sent."""
         user = _current_user(request)
         question = body.question.strip()
         if not question or len(question) > MAX_QUESTION_CHARS:
@@ -156,12 +161,33 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         structural = classify_question(question)
         if structural:
             graph_text = services.graph_query(repo_id, *structural)
+        return {"repo_id": repo_id, "question": question, "mode": mode,
+                "chunks": chunks, "graph_text": graph_text}
 
+    @app.post("/api/ask")
+    def ask(body: AskRequest, request: Request):
+        p = prepare(body, request)
         kwargs = {"llm": services.llm} if services.llm else {}
-        result = answer_question(question, chunks, graph_text, mode, settings.llm_config, **kwargs)
-        result["repo_id"] = repo_id
-        result["used_graph"] = graph_text is not None
+        result = answer_question(p["question"], p["chunks"], p["graph_text"], p["mode"],
+                                 settings.llm_config, **kwargs)
+        result["repo_id"] = p["repo_id"]
+        result["used_graph"] = p["graph_text"] is not None
         return result
+
+    @app.post("/api/ask/stream")
+    def ask_stream(body: AskRequest, request: Request):
+        p = prepare(body, request)
+        kwargs = {"streamer": services.llm_stream} if services.llm_stream else {}
+
+        def ndjson():
+            for event in stream_answer(p["question"], p["chunks"], p["graph_text"], p["mode"],
+                                       settings.llm_config, **kwargs):
+                if event["type"] == "meta":
+                    event.update(repo_id=p["repo_id"], used_graph=p["graph_text"] is not None)
+                yield json.dumps(event) + "\n"
+
+        return StreamingResponse(ndjson(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     return app
 

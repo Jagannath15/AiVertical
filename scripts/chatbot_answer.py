@@ -9,11 +9,13 @@ behaving.
 """
 import json
 import re
+import time
 import urllib.request
 
 from scripts.ai_review import is_cloud_endpoint
 
 TIMEOUT_SECONDS = 60
+STREAM_TOTAL_SECONDS = 180
 MAX_QUESTION_CHARS = 2000
 MAX_CONTEXT_CHARS = 24000
 MODES = ("explain", "code")
@@ -110,6 +112,20 @@ def _unique_paths(chunks: list) -> list:
     return seen
 
 
+def _gate(llm_config: dict):
+    """The reason no LLM call may be made, or None when one may."""
+    base_url = llm_config.get("base_url", "")
+    if not base_url or not llm_config.get("model"):
+        return "LLM is not configured on this deployment."
+    if is_cloud_endpoint(base_url) and not llm_config.get("allow_cloud"):
+        return ("Cloud LLM calls are disabled (LLM_ALLOW_CLOUD=false). "
+                "The files below are the closest matches to your question.")
+    return None
+
+
+_LLM_FAILED = "The LLM did not respond. The files below are the closest matches to your question."
+
+
 def answer_question(question: str, chunks: list, graph_text, mode: str, llm_config: dict,
                     llm=call_chat_llm) -> dict:
     """llm_config keys: base_url, model, api_key, allow_cloud. Returns
@@ -117,16 +133,78 @@ def answer_question(question: str, chunks: list, graph_text, mode: str, llm_conf
     (gated or failed) - the sources are still returned so the user can go
     read the retrieved files themselves."""
     sources = _unique_paths(chunks)
-    base_url = llm_config.get("base_url", "")
-    if not base_url or not llm_config.get("model"):
-        return {"ok": False, "sources": sources, "answer": "LLM is not configured on this deployment."}
-    if is_cloud_endpoint(base_url) and not llm_config.get("allow_cloud"):
-        return {"ok": False, "sources": sources,
-                "answer": "Cloud LLM calls are disabled (LLM_ALLOW_CLOUD=false). "
-                          "The files below are the closest matches to your question."}
+    blocked = _gate(llm_config)
+    if blocked:
+        return {"ok": False, "sources": sources, "answer": blocked}
     messages = build_messages(question, chunks, graph_text, mode)
-    answer = llm(messages, base_url, llm_config["model"], llm_config.get("api_key", ""))
+    answer = llm(messages, llm_config["base_url"], llm_config["model"], llm_config.get("api_key", ""))
     if answer is None:
-        return {"ok": False, "sources": sources,
-                "answer": "The LLM did not respond. The files below are the closest matches to your question."}
+        return {"ok": False, "sources": sources, "answer": _LLM_FAILED}
     return {"ok": True, "sources": sources, "answer": answer}
+
+
+def stream_chat_llm(messages: list, base_url: str, model: str, api_key: str,
+                    timeout: int = TIMEOUT_SECONDS, total_seconds: int = STREAM_TOTAL_SECONDS):
+    """Yields answer text pieces from an OpenAI-compatible streaming
+    (server-sent events) response. Raises on any network/protocol failure or
+    when the whole answer takes longer than total_seconds - `timeout` alone
+    only bounds each individual read, not a slow trickle."""
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/chat/completions",
+        data=json.dumps({"model": model, "messages": messages, "temperature": 0.2, "stream": True}).encode(),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "Accept": "text/event-stream"},
+        method="POST",
+    )
+    deadline = time.monotonic() + total_seconds
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        for raw in resp:
+            if time.monotonic() > deadline:
+                raise TimeoutError("LLM stream exceeded its total time budget")
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue  # blank keep-alives, ": comments", event:/id: fields
+            data = line[len("data:"):].strip()
+            if data == "[DONE]":
+                return
+            choices = json.loads(data).get("choices") or []
+            if not choices:
+                continue
+            piece = (choices[0].get("delta") or {}).get("content")
+            if isinstance(piece, str) and piece:
+                yield piece
+
+
+def stream_answer(question: str, chunks: list, graph_text, mode: str, llm_config: dict,
+                  streamer=stream_chat_llm):
+    """Yields event dicts for the streaming endpoint:
+      {"type": "meta", "sources": [...]}             - always first
+      {"type": "delta", "text": "..."}               - zero or more
+      {"type": "done", "ok": bool, "truncated": bool} - always last
+    Never raises: a failure before any text becomes the same fallback text
+    the non-streaming path returns (ok=False); a failure mid-answer ends with
+    truncated=True so the page can say the answer was cut off."""
+    yield {"type": "meta", "sources": _unique_paths(chunks)}
+    blocked = _gate(llm_config)
+    if blocked:
+        yield {"type": "delta", "text": blocked}
+        yield {"type": "done", "ok": False, "truncated": False}
+        return
+    messages = build_messages(question, chunks, graph_text, mode)
+    sent_any = False
+    try:
+        for piece in streamer(messages, llm_config["base_url"], llm_config["model"], llm_config.get("api_key", "")):
+            sent_any = True
+            yield {"type": "delta", "text": piece}
+    except Exception:
+        if sent_any:
+            yield {"type": "done", "ok": False, "truncated": True}
+        else:
+            yield {"type": "delta", "text": _LLM_FAILED}
+            yield {"type": "done", "ok": False, "truncated": False}
+        return
+    if not sent_any:
+        yield {"type": "delta", "text": _LLM_FAILED}
+        yield {"type": "done", "ok": False, "truncated": False}
+        return
+    yield {"type": "done", "ok": True, "truncated": False}

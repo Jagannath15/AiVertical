@@ -221,3 +221,51 @@ def test_reindex_failure_does_not_crash_endpoint(svc):
     svc.reindex.side_effect = RuntimeError("clone failed")
     resp = _internal(svc).post("/internal/reindex/org/a", headers={"X-Reindex-Secret": "reindex-secret"})
     assert resp.status_code == 202
+
+
+# --- /api/ask/stream ---
+
+import json as _json
+
+
+def _stream(client, **body):
+    payload = {"repo_id": "org/a", "question": "how does it work?", "mode": "explain"}
+    payload.update(body)
+    return client.post("/api/ask/stream", json=payload)
+
+
+def _events(resp):
+    return [_json.loads(line) for line in resp.text.splitlines() if line]
+
+
+def test_stream_returns_ndjson_events(svc):
+    svc.llm_stream = MagicMock(return_value=iter(["Hello ", "world"]))
+    client = _login(TestClient(create_public_app(_settings(), svc)))
+    resp = _stream(client, question="who calls process_data?")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/x-ndjson")
+    events = _events(resp)
+    assert events[0] == {"type": "meta", "sources": ["x.py"], "repo_id": "org/a", "used_graph": True}
+    assert "".join(e["text"] for e in events if e["type"] == "delta") == "Hello world"
+    assert events[-1] == {"type": "done", "ok": True, "truncated": False}
+
+
+def test_stream_requires_login_with_real_status(client, svc):
+    assert _stream(client).status_code == 401
+    svc.search.assert_not_called()
+
+
+def test_stream_forbidden_repo_fails_before_streaming(client, svc):
+    svc.llm_stream = MagicMock()
+    _login(client)
+    resp = _stream(client, repo_id="org/b")
+    assert resp.status_code == 403
+    svc.search.assert_not_called()
+    svc.llm_stream.assert_not_called()
+
+
+def test_stream_bad_question_and_search_failure(client, svc):
+    _login(client)
+    assert _stream(client, question="").status_code == 400
+    svc.search.side_effect = RuntimeError("down")
+    assert _stream(client).status_code == 503

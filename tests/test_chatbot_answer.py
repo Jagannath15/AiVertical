@@ -118,3 +118,80 @@ def test_answer_reports_llm_failure_with_sources():
 def test_answer_unconfigured_llm():
     result = answer_question("q", [], None, "code", {"base_url": "", "model": ""}, llm=MagicMock())
     assert result["ok"] is False
+
+
+# --- streaming ---
+
+from scripts.chatbot_answer import stream_answer, stream_chat_llm
+
+
+def _sse_resp(lines):
+    m = MagicMock()
+    m.__iter__ = lambda s: iter([l.encode() for l in lines])
+    m.__enter__ = lambda s: s
+    m.__exit__ = lambda s, *a: False
+    return m
+
+
+def _chunk(text):
+    return "data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n"
+
+
+def test_stream_chat_llm_parses_sse_and_requests_stream():
+    lines = [": keep-alive\n", "\n", _chunk("Hel"), "data: {\"choices\": []}\n",
+             "data: " + json.dumps({"choices": [{"delta": {"role": "assistant"}}]}) + "\n",
+             _chunk("lo"), "data: [DONE]\n", _chunk("ignored")]
+    with patch("scripts.chatbot_answer.urllib.request.urlopen", return_value=_sse_resp(lines)) as m:
+        assert list(stream_chat_llm([], "http://localhost/v1", "m", "k")) == ["Hel", "lo"]
+    assert json.loads(m.call_args[0][0].data)["stream"] is True
+
+
+def test_stream_chat_llm_enforces_total_budget():
+    lines = [_chunk("a"), _chunk("b"), _chunk("c")]
+    clock = iter([0, 0, 200, 400])
+    with patch("scripts.chatbot_answer.urllib.request.urlopen", return_value=_sse_resp(lines)), \
+         patch("scripts.chatbot_answer.time.monotonic", side_effect=lambda: next(clock)):
+        gen = stream_chat_llm([], "http://localhost/v1", "m", "k", total_seconds=100)
+        assert next(gen) == "a"
+        with pytest.raises(TimeoutError):
+            next(gen)
+
+
+def test_stream_answer_happy_path():
+    events = list(stream_answer("q", CHUNKS, None, "code", LOCAL, streamer=lambda *a: iter(["x", "y"])))
+    assert events[0] == {"type": "meta", "sources": ["a.py", "b.py"]}
+    assert [e["text"] for e in events if e["type"] == "delta"] == ["x", "y"]
+    assert events[-1] == {"type": "done", "ok": True, "truncated": False}
+
+
+def test_stream_answer_gated_never_calls_llm():
+    streamer = MagicMock()
+    cfg = dict(LOCAL, base_url="https://api.openai.com/v1")
+    events = list(stream_answer("q", CHUNKS, None, "code", cfg, streamer=streamer))
+    streamer.assert_not_called()
+    assert "LLM_ALLOW_CLOUD" in events[1]["text"]
+    assert events[-1]["ok"] is False
+
+
+def test_stream_answer_failure_before_any_text_gives_fallback():
+    def boom(*a):
+        raise OSError("down")
+        yield  # pragma: no cover
+    events = list(stream_answer("q", CHUNKS, None, "code", LOCAL, streamer=boom))
+    assert "did not respond" in events[1]["text"]
+    assert events[-1] == {"type": "done", "ok": False, "truncated": False}
+
+
+def test_stream_answer_failure_mid_answer_is_marked_truncated():
+    def partial(*a):
+        yield "half an ans"
+        raise OSError("reset")
+    events = list(stream_answer("q", CHUNKS, None, "code", LOCAL, streamer=partial))
+    assert [e["type"] for e in events] == ["meta", "delta", "done"]
+    assert events[-1] == {"type": "done", "ok": False, "truncated": True}
+
+
+def test_stream_answer_empty_stream_gives_fallback():
+    events = list(stream_answer("q", CHUNKS, None, "code", LOCAL, streamer=lambda *a: iter([])))
+    assert "did not respond" in events[1]["text"]
+    assert events[-1]["ok"] is False
