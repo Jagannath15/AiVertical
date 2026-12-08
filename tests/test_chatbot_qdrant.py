@@ -55,3 +55,33 @@ def test_upsert_chunks_includes_repo_id_in_payload():
     upsert_chunks(client, "org/repo", chunks)
     points = client.upsert.call_args[1]["points"]
     assert points[0].payload["repo_id"] == "org/repo"
+
+
+# --- search_chunks ---
+
+from scripts.chatbot_qdrant import search_chunks
+
+
+def test_search_chunks_missing_collection_returns_empty():
+    client = MagicMock()
+    client.collection_exists.return_value = False
+    assert search_chunks(client, "org/repo", [0.1, 0.2]) == []
+    client.query_points.assert_not_called()
+
+
+def test_search_chunks_end_to_end_stays_inside_repo_collection():
+    from qdrant_client import QdrantClient
+
+    client = QdrantClient(":memory:")
+    for repo, text in (("org/a", "alpha code"), ("org/b", "beta secret-ish code")):
+        ensure_collection(client, repo, vector_size=2)
+        upsert_chunks(client, repo, [{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "vector": [1.0, 0.0],
+            "file_path": f"{repo}.py",
+            "chunk_text": text,
+        }])
+
+    hits = search_chunks(client, "org/a", [1.0, 0.0], limit=5)
+    assert [h["chunk_text"] for h in hits] == ["alpha code"]
+    assert hits[0]["file_path"] == "org/a.py"

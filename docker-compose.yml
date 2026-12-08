@@ -32,6 +32,10 @@ services:
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}
       - LLM_MODEL=${LLM_MODEL:-gpt-4o}
       - LLM_ALLOW_CLOUD=${LLM_ALLOW_CLOUD:-false}
+      # Chatbot reindex trigger (Phase 4) - internal compose-network URL. The
+      # shared secret is NOT here: it's the Jenkins credential
+      # chatbot-reindex-secret, injected only inside the trigger stage.
+      - CHATBOT_INTERNAL_URL=${CHATBOT_INTERNAL_URL:-http://chatbot:8001}
 
   # ── Qdrant (vector DB for chatbot — Phase 4) ─────────────────────────────
   qdrant:
@@ -48,7 +52,10 @@ services:
       - qdrant_data:/qdrant/storage
 
   # ── Chatbot (Phase 4) ─────────────────────────────────────────────────────
-  # No command/ports yet - added once the FastAPI app exists (Plan B).
+  # One process serves two apps (scripts/chatbot_server.py): the public chat
+  # UI/API on 3000, and the internal reindex endpoint on 8001. ONLY 3000 is
+  # published - 8001 is reachable solely from inside the compose network
+  # (Jenkins' trigger stage), never from the host or the internet.
   chatbot:
     build:
       context: .
@@ -57,6 +64,8 @@ services:
     restart: unless-stopped
     depends_on:
       - qdrant
+    ports:
+      - "${CHATBOT_PORT:-3000}:3000"
     volumes:
       # Cloned repo source, re-cloned/pulled on each reindex
       - chatbot_repos:/app/repos
@@ -71,6 +80,21 @@ services:
       # single trusted FastAPI process - so the threat model that keeps
       # those two out of Jenkins' container env doesn't apply here.
       - CHATBOT_CLONE_TOKEN=${CHATBOT_CLONE_TOKEN:-}
+      - CHATBOT_PORT=3000
+      - CHATBOT_INTERNAL_PORT=8001
+      - CHATBOT_CLONE_ROOT=/app/repos
+      - CHATBOT_GRAPH_DIR=/app/graphs
+      # Must exactly match the GitHub OAuth app's registered callback base
+      # (callback = CHATBOT_PUBLIC_URL + /oauth/callback). See MANUAL_STEPS.md.
+      - CHATBOT_PUBLIC_URL=${CHATBOT_PUBLIC_URL:-http://localhost:3000}
+      - GITHUB_OAUTH_CLIENT_ID=${GITHUB_OAUTH_CLIENT_ID:-}
+      - GITHUB_OAUTH_CLIENT_SECRET=${GITHUB_OAUTH_CLIENT_SECRET:-}
+      - CHATBOT_SESSION_SECRET=${CHATBOT_SESSION_SECRET:-}
+      - CHATBOT_REINDEX_SECRET=${CHATBOT_REINDEX_SECRET:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}
+      - LLM_MODEL=${LLM_MODEL:-gpt-4o}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_ALLOW_CLOUD=${LLM_ALLOW_CLOUD:-false}
 
 volumes:
   jenkins_home:

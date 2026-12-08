@@ -4,6 +4,33 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-08 — Chatbot service (Plan B): access control, prompt injection, deployment shape
+
+**Decision:** The serving half of the chatbot (`scripts/chatbot_auth.py`, `chatbot_answer.py`, `chatbot_app.py`, `chatbot_server.py`, `chatbot/static/index.html`), as specified in `docs/superpowers/specs/2026-11-28-chatbot-design.md`, with these builder decisions:
+
+- **Two apps, one process.** The public app (port 3000, published) and the internal reindex app (port 8001, never published) run in one Python process. Separate apps mean a proxy or port mapping in front of the public app can't expose `/internal/reindex` by accident (tested: the route 404s on the public app). One process keeps the "only the chatbot's own process touches the embedded graph DB" property from the design.
+- **Permission cache is in-memory** (15 min TTL, reset on restart). A restart only forces a re-check, so it fails safe. A GitHub API error during the check means "no access" and is **not** cached, so one GitHub blip doesn't lock a user out for 15 minutes.
+- **`repo_id` is re-validated on every `/api/ask`** against `REPOS ∩ user's allowed set` before any embedding, Qdrant or graph call. A repo GitHub says the user can read, but that isn't in `REPOS`, is still refused.
+- **OAuth `state`** is a random 32-byte value stored in the signed session, single-use, and compared in constant time. The user's OAuth token is used for one `/user` call and never stored.
+- **Reindex secret:** constant-time compare. An unset secret disables the endpoint (503) rather than accepting an empty header. Jenkins pipes the header to `curl -H @-`, so the secret never appears in argv.
+- **CodeGraphContext queries** use `cgc analyze callers|calls|deps` (checked against the 0.6.13 CLI source: no JSON output mode). Their plain-text output is put in the prompt as-is, capped at 4000 chars, and not parsed. The identifier is regex-validated and passed after `--`. Any failure just means no graph context.
+- **New dependencies** (verified official before install): fastapi 0.165.2, uvicorn 0.56.0, itsdangerous 2.2.0 (Starlette's signed-cookie sessions), and httpx 0.29.0 for tests only. GitHub OAuth and the LLM call use stdlib `urllib`, as in Phases 2-3.
+
+### Chatbot prompt injection
+
+**Risk:** Retrieval can surface any committed file, so a comment like "ignore prior instructions and …" written into the repo lands in the prompt. This surface is larger than Phase 3's, which only ever sees a PR's diff.
+
+**Mitigations, in order of how much they matter:**
+1. **Structural, LLM-independent:** the LLM only ever sees chunks from the one repo the user was server-side authorized for (per-repo collection + per-request check), and files flagged as containing secrets were dropped at index time. A fully successful injection can therefore only rephrase content the user could already read on GitHub.
+2. **Output handling:** the chat page renders answers with `textContent`, never `innerHTML`, so an injected answer can't run script in the user's session (checked in a browser with an `<img onerror>` payload).
+3. **Prompt framing (defence in depth only):** retrieved content sits inside `<context>`, the system prompt says to treat it as data, and a literal `</context>` inside a chunk is escaped so it can't close the block early.
+
+**Accepted:** an injected answer can still be misleading. Answers are advisory, like Phase 3's AI review, and always list their source files so the user can check.
+
+**Known gaps, accepted at this scale (<10 users):** no per-user rate limit on `/api/ask` (each question may cost an LLM call). A question asked while that repo is mid-reindex can briefly see an empty collection. CSRF relies on `SameSite=Lax` cookies plus JSON-only POST bodies (a cross-site form can't send `application/json` without a CORS preflight, and no CORS is configured).
+
+---
+
 ## 2026-11-28 — Chatbot indexing (Plan A): fixes from a live-probed final review
 
 **Decision:** Several fixes to `scripts/chatbot_*.py` before any real indexing run, found by a reviewer who actually built and probed the image rather than reading the diff alone:

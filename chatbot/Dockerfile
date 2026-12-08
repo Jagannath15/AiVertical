@@ -27,3 +27,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # (e.g. scripts.ai_review.chunk_contains_secret, scripts.chatbot_indexer) -
 # keep both trees in sync.
 COPY scripts/ scripts/
+COPY chatbot/static/ chatbot/static/
+
+# Public app on 3000 (published by docker-compose), internal reindex app on
+# 8001 (never published) - both served by this one process.
+EXPOSE 3000
+CMD ["python", "-m", "scripts.chatbot_server"]

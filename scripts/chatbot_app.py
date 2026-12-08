@@ -1,0 +1,194 @@
+"""FastAPI apps for the code chatbot.
+
+Two apps, served on two ports by scripts/chatbot_server.py:
+- public:   login/logout, the chat page, /api/me, /api/ask
+- internal: POST /internal/reindex/{owner}/{repo} - its port is never
+            published by docker-compose (design doc: the reindex trigger
+            must only be reachable inside the docker network). Putting it
+            on a separate app, not just a separate route, means a reverse
+            proxy or port mapping in front of the public app can't expose it
+            by accident.
+
+Every external effect (GitHub, Qdrant, embeddings, CodeGraphContext, LLM,
+reindexing) is injected via `Services`, so the access-control logic here is
+tested without any network.
+"""
+import hmac
+import logging
+import os
+import secrets
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
+
+from scripts.chatbot_answer import MAX_QUESTION_CHARS, MODES, answer_question, classify_question
+from scripts.chatbot_auth import authorize_url, is_valid_username
+
+log = logging.getLogger("chatbot")
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot", "static")
+SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
+SEARCH_LIMIT = 8
+
+
+@dataclass
+class Settings:
+    repos: list
+    oauth_client_id: str
+    oauth_client_secret: str
+    public_url: str
+    session_secret: str
+    reindex_secret: str = ""
+    llm_config: dict = field(default_factory=dict)
+
+    @property
+    def redirect_uri(self) -> str:
+        return self.public_url.rstrip("/") + "/oauth/callback"
+
+    @property
+    def normalized_repos(self) -> list:
+        return [r.strip().lower() for r in self.repos if r.strip()]
+
+
+@dataclass
+class Services:
+    allowed_repos: Callable[[str], set]            # username -> repo_ids
+    invalidate_permissions: Callable[[str], None]  # username -> None
+    exchange_code: Callable[[str], Optional[str]]  # oauth code -> username
+    embed_question: Callable[[str], list]          # text -> vector
+    search: Callable[[str, list, int], list]       # repo_id, vector, limit -> chunks
+    graph_query: Callable[[str, str, str], Optional[str]]  # repo_id, kind, ident
+    reindex: Callable[[str], dict]                 # repo_id -> stats
+    llm: Optional[Callable] = None
+
+
+class AskRequest(BaseModel):
+    repo_id: str
+    question: str
+    mode: str = "explain"
+
+
+def _current_user(request: Request) -> str:
+    user = request.session.get("user")
+    if not is_valid_username(user):
+        raise HTTPException(status_code=401, detail="not logged in")
+    return user
+
+
+def create_public_app(settings: Settings, services: Services) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.session_secret,
+        session_cookie="chatbot_session",
+        max_age=SESSION_MAX_AGE_SECONDS,
+        same_site="lax",
+        https_only=settings.public_url.startswith("https://"),
+    )
+    configured = set(settings.normalized_repos)
+
+    def user_repos(user: str) -> set:
+        # Intersection, recomputed per request: a repo dropped from REPOS
+        # stops being askable immediately, whatever the cache says.
+        return set(services.allowed_repos(user)) & configured
+
+    @app.get("/")
+    def index():
+        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+    @app.get("/login")
+    def login(request: Request):
+        state = secrets.token_urlsafe(32)
+        request.session["oauth_state"] = state
+        return RedirectResponse(authorize_url(settings.oauth_client_id, settings.redirect_uri, state), status_code=302)
+
+    @app.get("/oauth/callback")
+    def oauth_callback(request: Request, code: str = "", state: str = ""):
+        expected = request.session.pop("oauth_state", None)
+        if not expected or not state or not hmac.compare_digest(expected, state) or not code:
+            raise HTTPException(status_code=400, detail="invalid OAuth state")
+        username = services.exchange_code(code)
+        if not username:
+            raise HTTPException(status_code=401, detail="GitHub login failed")
+        request.session.clear()
+        request.session["user"] = username
+        # A fresh login always re-checks access instead of trusting an
+        # older cache entry.
+        services.invalidate_permissions(username)
+        return RedirectResponse("/", status_code=302)
+
+    @app.post("/logout")
+    def logout(request: Request):
+        request.session.clear()
+        return Response(status_code=204)
+
+    @app.get("/api/me")
+    def me(request: Request):
+        user = _current_user(request)
+        return {"user": user, "repos": sorted(user_repos(user))}
+
+    @app.post("/api/ask")
+    def ask(body: AskRequest, request: Request):
+        user = _current_user(request)
+        question = body.question.strip()
+        if not question or len(question) > MAX_QUESTION_CHARS:
+            raise HTTPException(status_code=400, detail=f"question must be 1-{MAX_QUESTION_CHARS} characters")
+        mode = body.mode if body.mode in MODES else "explain"
+
+        repo_id = body.repo_id.strip().lower()
+        # Server-side check on EVERY request, before any Qdrant/graph access -
+        # the client-supplied repo_id is never trusted.
+        if repo_id not in user_repos(user):
+            raise HTTPException(status_code=403, detail="no access to this repository")
+
+        try:
+            vector = services.embed_question(question)
+            chunks = services.search(repo_id, vector, SEARCH_LIMIT)
+        except Exception:
+            log.exception("retrieval failed for %s", repo_id)
+            raise HTTPException(status_code=503, detail="search is unavailable, try again later")
+
+        graph_text = None
+        structural = classify_question(question)
+        if structural:
+            graph_text = services.graph_query(repo_id, *structural)
+
+        kwargs = {"llm": services.llm} if services.llm else {}
+        result = answer_question(question, chunks, graph_text, mode, settings.llm_config, **kwargs)
+        result["repo_id"] = repo_id
+        result["used_graph"] = graph_text is not None
+        return result
+
+    return app
+
+
+def create_internal_app(settings: Settings, services: Services) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    configured = set(settings.normalized_repos)
+
+    def run_reindex(repo_id: str) -> None:
+        try:
+            log.info("reindex %s finished: %s", repo_id, services.reindex(repo_id))
+        except Exception:
+            log.exception("reindex %s failed", repo_id)
+
+    @app.post("/internal/reindex/{owner}/{repo}", status_code=202)
+    def reindex(owner: str, repo: str, background: BackgroundTasks,
+                x_reindex_secret: str = Header(default="")):
+        # Fail closed: an unset server secret disables the endpoint rather
+        # than accepting an empty header.
+        if not settings.reindex_secret:
+            raise HTTPException(status_code=503, detail="reindex endpoint is not configured")
+        if not hmac.compare_digest(x_reindex_secret.encode(), settings.reindex_secret.encode()):
+            raise HTTPException(status_code=401, detail="bad reindex secret")
+        repo_id = f"{owner}/{repo}".lower()
+        if repo_id not in configured:
+            raise HTTPException(status_code=404, detail="repository is not configured in REPOS")
+        background.add_task(run_reindex, repo_id)
+        return {"accepted": repo_id}
+
+    return app
