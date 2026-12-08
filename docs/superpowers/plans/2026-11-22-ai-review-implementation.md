@@ -1,5 +1,7 @@
 # Phase 3: AI Review Implementation Plan
 
+> **Status: complete.** Tasks 1-5 landed in `acea929`, `6c12d03`, `c341f39`, `b57badd`, `9b46a10`; final-review fixes in `3272cc8`. Where the code differs from a step below, the code and `docs/DECISIONS.md` win.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add an LLM-based AI review of the PR diff (with limited Python caller/dependency context) as a new advisory scanner, integrated into the existing Phase 2 `findings/*.json` + `post_comment.py` + Jenkinsfile pattern.
@@ -46,7 +48,7 @@
 
 **Resolution heuristic (a spec decision, not left to the implementer):** for a `Call` node whose `func` is an `ast.Name` or `ast.Attribute`, resolve by **last-component name matching** — add a caller edge from the enclosing function's qualname to *every* known qualname whose final dotted component equals the called name. This is deliberately over-inclusive (two unrelated functions both named `run` both get listed as "called") rather than under-inclusive; it's advisory LLM-prompt context, not a precise analyzer, and the design doc already accepts this trade-off.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_call_graph.py
@@ -102,21 +104,21 @@ def test_build_graph_skips_file_with_syntax_error():
     assert "broken.f" not in graph["locations"]
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_call_graph.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.call_graph'`
 
-- [ ] **Step 3: Implement `scripts/call_graph.py`**
+- [x] **Step 3: Implement `scripts/call_graph.py`**
 
 Walk `repo_root` with `os.walk`, skipping any directory component starting with `.` (e.g. `.git`) or named `__pycache__`. For each `*.py` file, `ast.parse` its contents inside a `try/except SyntaxError` (and `UnicodeDecodeError`, for non-UTF8 files) — on failure, skip that file and continue (Review Focus #5). Track an enclosing-scope stack (module → class → function) while walking the AST to build each `FunctionDef`/`AsyncFunctionDef`'s qualname and record it in `locations`. Walk each function's body for `Call` nodes; resolve the called name via the last-component heuristic above against all qualnames already collected across the whole repo (two-pass: collect all qualnames first, then resolve calls, since a callee defined later in another file must still resolve).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_call_graph.py -v`
 Expected: 5 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/call_graph.py tests/test_call_graph.py
@@ -138,7 +140,7 @@ git commit -m "feat: call_graph.py - stdlib ast caller graph for Python (no 3rd-
   - `get_file_diff(file_path: str, merge_base: str) -> str` — `subprocess.run(["git", "diff", f"{merge_base}..HEAD", "--", file_path], ...)`, returns stdout
   - `build_chunks(file_diffs: dict[str, str], max_lines: int = 300) -> list[dict]` — each chunk: `{"file": str, "diff": str, "chunk_index": int, "chunk_count": int}`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_ai_review.py
@@ -179,21 +181,21 @@ def test_build_chunks_truncates_single_hunk_larger_than_cap():
     assert len(chunks[0]["diff"].splitlines()) <= 100
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_ai_review.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.ai_review'`
 
-- [ ] **Step 3: Implement `is_cloud_endpoint` and `build_chunks` in `scripts/ai_review.py`**
+- [x] **Step 3: Implement `is_cloud_endpoint` and `build_chunks` in `scripts/ai_review.py`**
 
 `is_cloud_endpoint`: parse with `urllib.parse.urlparse`, compare `.hostname` against `{"localhost", "127.0.0.1", "::1"}`. `build_chunks`: for each file, split its diff text on lines starting with `@@` (hunk headers) to get hunks; if the whole file's diff is within `max_lines`, one chunk; otherwise, greedily pack consecutive hunks into chunks up to `max_lines`, and if a single hunk alone exceeds `max_lines`, truncate it to the first `max_lines` lines rather than looping (Review Focus #4).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_ai_review.py -v`
 Expected: 5 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/ai_review.py tests/test_ai_review.py
@@ -219,7 +221,7 @@ git commit -m "feat: ai_review.py diff chunking (no network yet)"
 
 **`findings/ai_review.json` schema:** `{"skipped": false, "findings": [...]}` or `{"skipped": true, "reason": str}`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 import json
@@ -280,21 +282,21 @@ def test_main_writes_findings_when_cloud_allowed(monkeypatch, tmp_path):
     assert data["findings"] == []
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_ai_review.py -v`
 Expected: `AttributeError`/`ImportError` on `call_llm`/`main` (not yet defined)
 
-- [ ] **Step 3: Implement `build_prompt`, `call_llm`, `get_changed_files`, and `main` in `scripts/ai_review.py`**
+- [x] **Step 3: Implement `build_prompt`, `call_llm`, `get_changed_files`, and `main` in `scripts/ai_review.py`**
 
 `get_changed_files(merge_base: str) -> list[str]`: `git diff --name-only --diff-filter=d {merge_base}..HEAD -- '*.py'` via `subprocess.run`, mirroring `scripts/scan_code.sh`'s own file-list logic (needed so `main` has something to call; Task 2's `test_main_writes_findings_when_cloud_allowed` mocks it directly). `build_prompt`: diff text plus, for Python files, a `"Callers: <qualname> is called by: a, b, c"` line per changed function found via `call_graph.callers_of` — names and `file:line` only, never full caller source (per the design doc's "diff only" constraint). Instruct the LLM to respond with *only* a JSON array matching the finding schema above. `call_llm`: POST to `{base_url}/chat/completions` (OpenAI-compatible) via `urllib.request`, `timeout=timeout`; wrap the whole call in `try/except Exception` (covers `URLError`, `TimeoutError`, `HTTPError`, and `json.JSONDecodeError` parsing the response body) and return `None` on any of them. `main`: if `is_cloud_endpoint(LLM_BASE_URL)` and `LLM_ALLOW_CLOUD` is not `"true"`, write `{"skipped": true, "reason": "cloud LLM not allowed (LLM_ALLOW_CLOUD=false)"}` and return immediately — no network call. Otherwise build chunks for every changed `.py` file, call `call_llm` per chunk (30s each, stop once a 10-minute running total is exceeded — remaining chunks contribute no findings but don't mark the whole run skipped), merge all non-`None` results, and write `{"skipped": false, "findings": [...]}`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_ai_review.py -v`
 Expected: 10 passed (5 from Task 2 + 5 new — run the whole file)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/ai_review.py tests/test_ai_review.py
@@ -312,7 +314,7 @@ git commit -m "feat: ai_review.py LLM call + main() - cloud gating, timeout budg
 **Interfaces:**
 - Consumes: `findings/ai_review.json` schema from Task 3 (`{"skipped": bool, "reason"?: str, "findings"?: [...]}`)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_determine_status_blocks_on_high_security_ai_finding():
@@ -372,21 +374,21 @@ def test_build_comment_shows_ai_review_finding_details():
     assert "SQL injection risk" in comment
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_post_comment.py -v`
 Expected: FAILED — `determine_status`/`build_comment` don't yet know about `ai_review` (old hardcoded "Phase 3 (not yet enabled)" row stays; new assertions fail)
 
-- [ ] **Step 3: Implement in `scripts/post_comment.py`**
+- [x] **Step 3: Implement in `scripts/post_comment.py`**
 
 Add `"ai_review": "ai_review.json"` to `_FINDING_FILES`. In `determine_status`, after the existing `tests` check, add: iterate `(findings.get("ai_review") or {}).get("findings", [])`, return `"failure", f"AI review: high-confidence security finding in {f['file']}:{f['line']}"` for the first finding with `severity == "high"` and `category == "security"`. Add `_ai_review_row(a)` and `_ai_review_details(a)` following the exact pattern of `_tests_row`/`_tests_details` (lines 116-128 of the current file) — `skipped` shows the reason, no findings shows "✅ clean", findings-without-blocking shows "⚠️ N advisory", a blocking finding shows "🔴 N blocking, M advisory". Replace the hardcoded `"| AI Review | ⚠️ Phase 3 (not yet enabled) | advisory |"` line in `build_comment` with `_ai_review_row(findings.get("ai_review"))`, and add `_ai_review_details(findings.get("ai_review"))` to the `details` concatenation.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/ -v`
 Expected: all passing (28 existing + 5 new call_graph + 10 new ai_review + 5 new post_comment = 48)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/post_comment.py tests/test_post_comment.py
@@ -408,7 +410,7 @@ git commit -m "feat: post_comment.py - AI review row, blocks only on high-confid
 
 > TDD exception: Jenkinsfile/docker-compose are configuration, consistent with how Phase 2's Jenkinsfile stages were verified (live pipeline run, not unit tests).
 
-- [ ] **Step 1: Add non-secret LLM config to `docker-compose.yml`**
+- [x] **Step 1: Add non-secret LLM config to `docker-compose.yml`**
 
 In the `jenkins` service's `environment:` block, add (same pattern as the existing `JENKINS_URL` line):
 ```yaml
@@ -418,7 +420,7 @@ In the `jenkins` service's `environment:` block, add (same pattern as the existi
 ```
 Do **not** add `LLM_API_KEY` here — same reasoning as the `GITHUB_TOKEN` omission already documented in the file: a secret in the container environment would be inherited by every `sh` step, including PR code under test.
 
-- [ ] **Step 2: Add the `AI Review` stage to `Jenkinsfile`**
+- [x] **Step 2: Add the `AI Review` stage to `Jenkinsfile`**
 
 Insert after `Run Tests`, before `Post Results`:
 ```groovy
@@ -440,26 +442,26 @@ stage('AI Review') {
 ```
 The `try/catch` is required (Global Constraints) — `withCredentials` with an undefined `credentialsId` throws before any Python code runs, which would otherwise fail the whole build the first time this runs, before the user has created the credential.
 
-- [ ] **Step 3: Validate the Jenkinsfile against the running Jenkins instance**
+- [x] **Step 3: Validate the Jenkinsfile against the running Jenkins instance**
 
 Run (same approach as Phase 2's validation): `curl -s -u "admin:$PASS" -X POST -F "jenkinsfile=<Jenkinsfile" http://localhost:8080/pipeline-model-converter/validate`
 Expected: `Jenkinsfile successfully validated.`
 
-- [ ] **Step 4: Document the `llm-api-key` credential in `docs/MANUAL_STEPS.md`**
+- [x] **Step 4: Document the `llm-api-key` credential in `docs/MANUAL_STEPS.md`**
 
 Add a new numbered section (after the existing credential section, before branch protection) following the exact format of the existing `github-token`/`github-checkout` steps: Kind **Secret text**, Secret = the real `LLM_API_KEY` value, ID `llm-api-key` exactly, description `LLM API key for AI code review`. Note explicitly that until this credential is created, the `AI Review` stage will show "skipped" in the PR comment rather than failing the build (per the `try/catch` above) — this credential's absence is safe, not a blocker to merge.
 
-- [ ] **Step 5: Log the Phase 3 decisions in `docs/DECISIONS.md`**
+- [x] **Step 5: Log the Phase 3 decisions in `docs/DECISIONS.md`**
 
 Add an entry (same format as existing entries) covering: building `call_graph.py` ourselves instead of CodeGraphContext/Graphify (with the verification findings from the design doc — CodeGraphContext checked out clean but Alpha status; Graphify checked out as a real org-owned project but with anomalously fast growth and assistant-hook-writing behavior we chose to avoid entirely), and the cloud-only `is_cloud_endpoint` scope (no local LLM exists yet; revisit the hostname check when one does).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Jenkinsfile docker-compose.yml docs/MANUAL_STEPS.md docs/DECISIONS.md
 git commit -m "feat: Jenkinsfile AI Review stage - graceful skip if llm-api-key not configured"
 ```
 
-- [ ] **Step 7: Live verification (manual, after the user creates the `llm-api-key` credential and pushes)**
+- [x] **Step 7: Live verification (manual, after the user creates the `llm-api-key` credential and pushes)**
 
 Push a test PR; confirm the pipeline's `AI Review` stage runs, and the PR comment shows either real findings or a clean "AI Review ✅ clean" row (not "Phase 3 not yet enabled" — that hardcoded placeholder is gone after Task 4).
