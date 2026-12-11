@@ -8,6 +8,8 @@ the chatbot's own process ever touching it (indexing and querying alike).
 import asyncio
 import logging
 import os
+import threading
+import time
 
 from scripts.chatbot_app import Services, Settings, create_internal_app, create_public_app
 from scripts.chatbot_auth import PermissionCache, exchange_code_for_username
@@ -85,6 +87,34 @@ def build_services(settings: Settings, env=os.environ) -> Services:
     )
 
 
+def index_all_on_start(repos, reindex, attempts: int = 5, first_delay: float = 5.0, sleep=time.sleep) -> dict:
+    """Indexes every configured repo once at startup, so a fresh deployment
+    answers questions without anyone calling the reindex endpoint by hand.
+    Qdrant may still be booting (compose's depends_on doesn't wait for it to
+    be ready), so each repo is retried with backoff: 5, 10, 20, 40 s. A repo
+    that still fails is logged and left for the next merge-to-main trigger.
+    Returns {repo_id: stats dict, or None if it failed}."""
+    log = logging.getLogger("chatbot")
+    results = {}
+    for repo_id in repos:
+        delay = first_delay
+        for attempt in range(1, attempts + 1):
+            try:
+                results[repo_id] = reindex(repo_id)
+                log.info("startup index %s finished: %s", repo_id, results[repo_id])
+                break
+            except Exception as e:
+                if attempt == attempts:
+                    log.error("startup index %s failed after %d attempts: %s", repo_id, attempts, e)
+                    results[repo_id] = None
+                else:
+                    log.warning("startup index %s attempt %d failed (%s), retrying in %.0fs",
+                                repo_id, attempt, e, delay)
+                    sleep(delay)
+                    delay *= 2
+    return results
+
+
 async def _serve(public_app, internal_app, public_port: int, internal_port: int) -> None:
     import uvicorn
 
@@ -101,6 +131,11 @@ def main():
     if not settings.reindex_secret:
         logging.warning("CHATBOT_REINDEX_SECRET is unset - the reindex endpoint will refuse every request")
     services = build_services(settings)
+    if os.environ.get("CHATBOT_INDEX_ON_START", "true").lower() == "true":
+        # Background thread: the web UI is up immediately; questions about a
+        # repo get answers once its first index finishes (see the logs).
+        threading.Thread(target=index_all_on_start, args=(settings.normalized_repos, services.reindex),
+                         name="startup-index", daemon=True).start()
     asyncio.run(_serve(
         create_public_app(settings, services),
         create_internal_app(settings, services),

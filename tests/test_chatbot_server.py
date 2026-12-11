@@ -38,3 +38,41 @@ def test_load_settings_rejects_short_session_secret():
 def test_load_settings_rejects_invalid_repo_id():
     with pytest.raises(ValueError):
         load_settings(dict(ENV, REPOS="org/../x"))
+
+
+# --- index_all_on_start ---
+
+from scripts.chatbot_server import index_all_on_start
+
+
+def test_index_on_start_indexes_every_repo():
+    seen = []
+    result = index_all_on_start(["a/x", "b/y"], lambda r: seen.append(r) or {"n": 1}, sleep=lambda s: None)
+    assert seen == ["a/x", "b/y"]
+    assert result == {"a/x": {"n": 1}, "b/y": {"n": 1}}
+
+
+def test_index_on_start_retries_with_backoff_then_succeeds():
+    calls, sleeps = [], []
+
+    def flaky(repo):
+        calls.append(repo)
+        if len(calls) < 3:
+            raise ConnectionError("qdrant not ready")
+        return {"n": 2}
+
+    result = index_all_on_start(["a/x"], flaky, attempts=5, first_delay=5, sleep=sleeps.append)
+    assert result == {"a/x": {"n": 2}}
+    assert sleeps == [5, 10]
+
+
+def test_index_on_start_gives_up_on_one_repo_but_continues():
+    def reindex(repo):
+        if repo == "bad/repo":
+            raise RuntimeError("clone failed")
+        return {"n": 1}
+
+    sleeps = []
+    result = index_all_on_start(["bad/repo", "good/repo"], reindex, attempts=3, sleep=sleeps.append)
+    assert result == {"bad/repo": None, "good/repo": {"n": 1}}
+    assert len(sleeps) == 2

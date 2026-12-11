@@ -269,3 +269,9 @@ def test_stream_bad_question_and_search_failure(client, svc):
     assert _stream(client, question="").status_code == 400
     svc.search.side_effect = RuntimeError("down")
     assert _stream(client).status_code == 503
+
+
+def test_healthz_needs_no_login_and_reveals_nothing(client, svc):
+    resp = client.get("/healthz")
+    assert resp.status_code == 200 and resp.json() == {"ok": True}
+    svc.allowed_repos.assert_not_called()

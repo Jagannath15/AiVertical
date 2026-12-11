@@ -98,6 +98,12 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         # stops being askable immediately, whatever the cache says.
         return set(services.allowed_repos(user)) & configured
 
+    @app.get("/healthz")
+    def healthz():
+        # Liveness only (used by docker-compose's healthcheck): no auth, no
+        # dependency calls, nothing about repos or users.
+        return {"ok": True}
+
     @app.get("/")
     def index():
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))
