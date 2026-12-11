@@ -67,9 +67,11 @@ def build_services(settings: Settings, env=os.environ) -> Services:
         return exchange_code_for_username(
             code, settings.oauth_client_id, settings.oauth_client_secret, settings.redirect_uri)
 
+    def clone_dir_for(repo_id):
+        return os.path.join(clone_root, repo_id.replace("/", "__"))
+
     def reindex(repo_id):
-        clone_dir = os.path.join(clone_root, repo_id.replace("/", "__"))
-        return reindex_repo(repo_id, token, clone_dir, graph_dir, qdrant)
+        return reindex_repo(repo_id, token, clone_dir_for(repo_id), graph_dir, qdrant)
 
     return Services(
         allowed_repos=permissions.allowed_repos,
@@ -77,7 +79,8 @@ def build_services(settings: Settings, env=os.environ) -> Services:
         exchange_code=exchange_code,
         embed_question=lambda text: embed_texts([text])[0],
         search=lambda repo_id, vector, limit: search_chunks(qdrant, repo_id, vector, limit),
-        graph_query=lambda repo_id, kind, ident: query_repo_graph(repo_id, graph_dir, kind, ident),
+        graph_query=lambda repo_id, kind, ident: query_repo_graph(
+            repo_id, graph_dir, kind, ident, repo_path=clone_dir_for(repo_id)),
         reindex=reindex,
     )
 
