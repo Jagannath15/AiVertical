@@ -3,6 +3,7 @@
 Never fails the build on its own: a down/misconfigured/refused LLM writes
 findings/ai_review.json with skipped=true instead of raising.
 """
+import ipaddress
 import json
 import os
 import re
@@ -41,8 +42,26 @@ _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 def is_cloud_endpoint(base_url: str) -> bool:
-    hostname = urllib.parse.urlparse(base_url).hostname
-    return hostname not in _LOCAL_HOSTS
+    """True unless the LLM host is clearly on this machine or a private
+    network. Inside docker-compose, `localhost` is the container itself, so
+    a local Ollama/vLLM is reached as `host.docker.internal`, a compose
+    service name (`ollama`) or a private IP - all of which count as local.
+    Any public DNS name counts as cloud (conservative: an internal server
+    with a public-looking name needs LLM_ALLOW_CLOUD=true). No DNS lookup is
+    done, so a name can't be made to look local by its resolver."""
+    hostname = (urllib.parse.urlparse(base_url).hostname or "").lower().rstrip(".")
+    if not hostname:
+        return True
+    if hostname in _LOCAL_HOSTS:
+        return False
+    try:
+        ip = ipaddress.ip_address(hostname)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local)
+    except ValueError:
+        pass
+    if "." not in hostname:
+        return False  # single-label name: a compose service / LAN host
+    return not hostname.endswith((".internal", ".local", ".localhost", ".lan", ".home.arpa"))
 
 
 def _split_hunks(diff_text: str) -> list:
