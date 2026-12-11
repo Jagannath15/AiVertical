@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Chatbot</title>
+<style>
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --bg:#fbfbfd; --accent:#0a66c2; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; border-bottom:1px solid var(--line); background:#fff; }
+  header h1 { font-size:16px; margin:0; }
+  main { max-width:860px; margin:0 auto; padding:20px; }
+  #log { display:flex; flex-direction:column; gap:14px; margin-bottom:20px; }
+  .msg { padding:12px 14px; border-radius:8px; border:1px solid var(--line); background:#fff; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.you { background:#eef4fb; border-color:#cfe0f3; }
+  .msg.note { color:var(--muted); font-size:13px; }
+  .sources { margin-top:8px; font-size:13px; color:var(--muted); }
+  .sources code { background:#f0f0f3; padding:1px 5px; border-radius:4px; }
+  form { display:grid; grid-template-columns:1fr auto auto auto; gap:8px; position:sticky; bottom:0; background:var(--bg); padding:10px 0; }
+  textarea { grid-column:1 / -1; min-height:70px; padding:10px; font:inherit; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  select, button { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; }
+  .center { text-align:center; margin-top:15vh; }
+  a.button { display:inline-block; padding:9px 16px; background:var(--fg); color:#fff; border-radius:6px; text-decoration:none; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Code Chatbot</h1>
+  <div id="who"></div>
+</header>
+<main>
+  <section id="signed-out" class="center" hidden>
+    <p>Ask questions about the repositories you have access to on GitHub.</p>
+    <a class="button" href="/login">Sign in with GitHub</a>
+  </section>
+  <section id="no-repos" class="center" hidden>
+    <p>You're signed in, but you don't have access to any repository this chatbot indexes.</p>
+  </section>
+  <section id="chat" hidden>
+    <div id="log"></div>
+    <form id="ask">
+      <textarea id="question" placeholder="e.g. How does the indexer skip secrets?  ·  Who calls reindex_repo?" maxlength="2000" required></textarea>
+      <select id="repo" aria-label="Repository"></select>
+      <select id="mode" aria-label="Answer style">
+        <option value="explain">Simple explanation</option>
+        <option value="code">Show code</option>
+      </select>
+      <button class="primary" type="submit" id="send">Ask</button>
+    </form>
+  </section>
+</main>
+<script>
+// Everything rendered here uses textContent, never innerHTML: answers are
+// LLM output over attacker-writable repo content.
+const $ = (id) => document.getElementById(id);
+
+function addMessage(cls, text, sources) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.textContent = text;
+  addSources(div, sources);
+  $("log").append(div);
+  div.scrollIntoView({ block: "end" });
+  return div;
+}
+
+// FastAPI's `detail` is a string for our own errors but an array of
+// objects for request-validation (422) errors.
+function errorText(detail, status) {
+  if (Array.isArray(detail)) return detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
+  return detail || ("HTTP " + status);
+}
+
+function showFatal(text) {
+  const p = document.createElement("p");
+  p.className = "center";
+  p.textContent = text;
+  document.querySelector("main").prepend(p);
+}
+
+async function init() {
+  let res;
+  try { res = await fetch("/api/me"); } catch (_) { showFatal("Can't reach the chatbot server. Try reloading."); return; }
+  if (res.status === 401) { $("signed-out").hidden = false; return; }
+  if (!res.ok) { showFatal("The chatbot is unavailable right now (HTTP " + res.status + "). Try again later."); return; }
+  const me = await res.json();
+  const who = $("who");
+  who.textContent = me.user + " · ";
+  const out = document.createElement("button");
+  out.textContent = "Sign out";
+  out.onclick = async () => { await fetch("/logout", { method: "POST" }); location.reload(); };
+  who.append(out);
+  if (!me.repos.length) { $("no-repos").hidden = false; return; }
+  for (const r of me.repos) {
+    const o = document.createElement("option");
+    o.value = r; o.textContent = r;
+    $("repo").append(o);
+  }
+  $("chat").hidden = false;
+  $("question").focus();
+}
+
+function addSources(div, sources) {
+  if (!sources || !sources.length) return;
+  const s = document.createElement("div");
+  s.className = "sources";
+  s.append("Sources: ");
+  sources.forEach((p, i) => {
+    if (i) s.append(", ");
+    const c = document.createElement("code");
+    c.textContent = p;
+    s.append(c);
+  });
+  div.append(s);
+}
+
+// Streams newline-delimited JSON events from /api/ask/stream:
+// meta (sources) -> delta (text pieces) -> done (ok / truncated).
+async function askStreaming(payload) {
+  const res = await fetch("/api/ask/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (res.status === 401) { location.reload(); return null; }
+  if (!res.ok) {
+    let detail = null;
+    try { detail = (await res.json()).detail; } catch (_) {}
+    return { error: errorText(detail, res.status) };
+  }
+  const bubble = addMessage("bot", "");
+  const text = document.createElement("span");
+  bubble.append(text);
+  let sources = [];
+  let done = null;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const handle = (line) => {
+    if (!line.trim()) return;
+    const ev = JSON.parse(line);
+    if (ev.type === "meta") sources = ev.sources || [];
+    else if (ev.type === "delta") { text.textContent += ev.text; bubble.scrollIntoView({ block: "end" }); }
+    else if (ev.type === "done") done = ev;
+  };
+  for (;;) {
+    const { value, done: finished } = await reader.read();
+    if (finished) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      handle(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+    }
+  }
+  handle(buffer + decoder.decode());
+  if (!done || done.truncated) {
+    const cut = document.createElement("div");
+    cut.className = "sources";
+    cut.textContent = "(The answer was cut off - the LLM connection dropped.)";
+    bubble.append(cut);
+  }
+  if (done && !done.ok && !done.truncated) bubble.className = "msg note";
+  addSources(bubble, sources);
+  return {};
+}
+
+$("ask").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("question").value.trim();
+  if (!question) return;
+  addMessage("you", question);
+  $("question").value = "";
+  $("send").disabled = true;
+  try {
+    const result = await askStreaming({ repo_id: $("repo").value, question, mode: $("mode").value });
+    if (result && result.error) addMessage("note", "Error: " + result.error);
+  } catch (err) {
+    addMessage("note", "Network error, please try again.");
+  } finally {
+    $("send").disabled = false;
+  }
+});
+
+$("question").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("ask").requestSubmit();
+});
+
+init();
+</script>
+</body>
+</html>

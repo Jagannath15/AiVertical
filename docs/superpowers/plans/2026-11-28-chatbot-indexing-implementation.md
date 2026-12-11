@@ -1,5 +1,7 @@
 # Chatbot Indexing Pipeline Implementation Plan
 
+> **Status: complete.** Tasks 1-7 landed in `c8ba1c5`, `2e2304a`, `6333f2c`, `a2a2947`, `0859efc`, `ce79795`, `240270d`; final-review fixes in `a4f7813` (e.g. the secret scan now runs on the whole file, not per chunk). Where the code differs from a step below, the code and `docs/DECISIONS.md` win.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the indexing half of Phase 4's chatbot — clone each configured repo, chunk its source, scan each chunk for secrets before it ever reaches an embedding, embed locally, upsert into a per-repo Qdrant collection, and build a per-repo CodeGraphContext graph DB — all independently testable via a CLI entrypoint, with no FastAPI/OAuth dependency.
@@ -39,28 +41,28 @@
 
 > TDD exception: Dockerfile/compose/env are configuration, consistent with how Phases 1-2's equivalents were handled — verified by a successful `docker compose build`, not unit tests.
 
-- [ ] **Step 1: Confirm official packages before adding them**
+- [x] **Step 1: Confirm official packages before adding them**
 
 For `qdrant-client` and whichever local embedding library is chosen (e.g. `sentence-transformers`): check PyPI project page (author, recent release activity) and the linked source repo (org-owned or well-established individual maintainer, star count plausible for its age — same verification method used for CodeGraphContext/Graphify in Phase 3). Show the exact `pip install` line to the user before it goes in `requirements.txt`.
 
-- [ ] **Step 2: Write `chatbot/requirements.txt` and `chatbot/Dockerfile`**
+- [x] **Step 2: Write `chatbot/requirements.txt` and `chatbot/Dockerfile`**
 
 `requirements.txt`: the two confirmed packages above, pinned to exact versions (same pinning discipline as `jenkins/Dockerfile`'s Gitleaks/Trivy/Semgrep `ARG` pattern). `Dockerfile`: Python 3.11 base image, `pip install -r requirements.txt`, copies `scripts/` (this service imports from the same `scripts.*` modules the PR pipeline uses, e.g. `scripts.ai_review.chunk_contains_secret`).
 
-- [ ] **Step 3: Uncomment and extend `docker-compose.yml`**
+- [x] **Step 3: Uncomment and extend `docker-compose.yml`**
 
 Uncomment the existing `qdrant` service stub. Add a `chatbot` service: `build: { context: ., dockerfile: chatbot/Dockerfile }`, a named volume for cloned repos (`chatbot_repos:`) and one for graph DB files (`chatbot_graphs:`), `depends_on: [qdrant]`. No `command`/`ports` yet — Plan B adds those once the FastAPI app exists.
 
-- [ ] **Step 4: Add new env vars to `.env.example`**
+- [x] **Step 4: Add new env vars to `.env.example`**
 
 `REPOS=org/repo1,org/repo2` (comma-separated, matches the existing single-`GH_REPO` pattern) and `CHATBOT_CLONE_TOKEN=` (fine-grained PAT, read-only, scoped to exactly the repos in `REPOS` — comment explaining this is separate from `GITHUB_TOKEN`/`github-checkout`, least-privilege, per the design doc's credential-scoping hardening).
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 Run: `docker compose build chatbot qdrant`
 Expected: both images build successfully.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add chatbot/Dockerfile chatbot/requirements.txt docker-compose.yml .env.example
@@ -78,7 +80,7 @@ git commit -m "feat: chatbot service scaffolding - Dockerfile, compose, env vars
 **Interfaces:**
 - Produces: `clone_or_pull(repo: str, dest_dir: str, token: str) -> None` — `repo` is `"org/repo"` format.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 import os
@@ -125,21 +127,21 @@ def test_clone_or_pull_pulls_when_valid_git_repo_exists(tmp_path):
     assert "pull" in args
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_clone.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_clone'`
 
-- [ ] **Step 3: Implement `clone_or_pull` in `scripts/chatbot_clone.py`**
+- [x] **Step 3: Implement `clone_or_pull` in `scripts/chatbot_clone.py`**
 
 Pass the token via the `GIT_ASKPASS`/environment mechanism (not a literal `https://{token}@...` URL, which would appear in argv and in git's own remote-url config) — e.g. set `GIT_ASKPASS` to a short wrapper and pass the token through `subprocess.run(..., env={**os.environ, "GIT_TOKEN": token, ...})`, or an equivalent approach that keeps the token out of the args list the test inspects. If `dest_dir` doesn't exist or exists but has no `.git` subdirectory, clone (removing any existing non-git directory contents first); otherwise `git pull` inside it.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_chatbot_clone.py -v`
 Expected: 4 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_clone.py tests/test_chatbot_clone.py
@@ -157,7 +159,7 @@ git commit -m "feat: chatbot_clone.py - clone/pull with token never in argv"
 **Interfaces:**
 - Produces: `chunk_file(file_path: str, max_lines: int = 100) -> list[dict]` — each item `{"file_path": str, "chunk_text": str, "chunk_index": int}`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 import os
@@ -188,21 +190,21 @@ def test_chunk_file_skips_non_utf8_file(tmp_path):
     assert chunks == []
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_chunk.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_chunk'`
 
-- [ ] **Step 3: Implement `chunk_file` in `scripts/chatbot_chunk.py`**
+- [x] **Step 3: Implement `chunk_file` in `scripts/chatbot_chunk.py`**
 
 Read with `encoding="utf-8"`; on `UnicodeDecodeError`, return `[]` (skip the file — same pattern as `scripts/call_graph.py`'s per-file skip). Split lines into consecutive groups of `max_lines`, one chunk per group.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_chatbot_chunk.py -v`
 Expected: 3 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_chunk.py tests/test_chatbot_chunk.py
@@ -220,7 +222,7 @@ git commit -m "feat: chatbot_chunk.py - fixed-size file chunking, skips undecoda
 **Interfaces:**
 - Produces: `embed_texts(texts: list[str], model=None) -> list[list[float]]` — `model` is injectable for tests (anything with an `.encode(texts) -> list[list[float]]` method); production code lazily loads the real local model when `model` is `None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from unittest.mock import MagicMock
@@ -243,21 +245,21 @@ def test_embed_texts_empty_list_returns_empty():
     fake_model.encode.assert_not_called()
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_embed.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_embed'`
 
-- [ ] **Step 3: Implement `embed_texts` in `scripts/chatbot_embed.py`**
+- [x] **Step 3: Implement `embed_texts` in `scripts/chatbot_embed.py`**
 
 If `texts` is empty, return `[]` without touching `model` (keeps tests and real usage from ever loading the (large, slow-to-load) real model for a no-op call). Otherwise, if `model` is `None`, lazily load the real local embedding model (module-level cache so it loads once per process, not per call) and call `.encode(texts)`; return its result as a plain list of lists.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_chatbot_embed.py -v`
 Expected: 2 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_embed.py tests/test_chatbot_embed.py
@@ -281,7 +283,7 @@ git commit -m "feat: chatbot_embed.py - local embeddings, injectable model for t
 
 **Why `clear_collection` exists:** re-indexing runs on every merge. A naive incremental upsert never removes a point for a chunk whose source was deleted or shrunk — that content stays queryable in Qdrant indefinitely, including if a file was deleted specifically *because* it had a problem. `reindex_repo` (Task 7) calls `clear_collection` before re-upserting a repo's fresh chunks, trading a slightly more expensive reindex for no stale/leaked content ever persisting past a merge. Acceptable at 1-5 repos, reindexed once per merge, not continuously.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from unittest.mock import MagicMock
@@ -328,21 +330,21 @@ def test_clear_collection_targets_repo_specific_collection():
     assert client.delete.called or client.recreate_collection.called
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_qdrant.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_qdrant'`
 
-- [ ] **Step 3: Implement in `scripts/chatbot_qdrant.py`**
+- [x] **Step 3: Implement in `scripts/chatbot_qdrant.py`**
 
 `collection_name`: deterministic sanitization, e.g. replace `/` with `__` and prefix with a fixed namespace like `repo__` (avoids any collision with a future non-repo collection). `ensure_collection`/`upsert_chunks`: thin wrappers over the `qdrant-client` API (`client.collection_exists`, `client.create_collection`, `client.upsert`) — exact `qdrant-client` call shapes (e.g. `PointStruct`, vector params object) come from its current docs at implementation time, not guessed here; the tests above pin the *contract* (which collection name gets used, when creation is skipped) that this implementation must satisfy regardless of the exact client API shape.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_chatbot_qdrant.py -v`
 Expected: 6 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_qdrant.py tests/test_chatbot_qdrant.py
@@ -362,7 +364,7 @@ git commit -m "feat: chatbot_qdrant.py - one collection per repo_id, never a sha
 
 > Before writing the non-test implementation: confirm CodeGraphContext's current install command and actual library/CLI call shape against its live docs (github.com/CodeGraphContext/CodeGraphContext) — its exact API was explicitly left unverified in the design doc.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from unittest.mock import patch
@@ -386,21 +388,21 @@ def test_build_repo_graph_different_repos_get_different_paths(tmp_path):
     assert path1 != path2
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_graph.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_graph'`
 
-- [ ] **Step 3: Implement `build_repo_graph` and `_run_codegraphcontext` in `scripts/chatbot_graph.py`**
+- [x] **Step 3: Implement `build_repo_graph` and `_run_codegraphcontext` in `scripts/chatbot_graph.py`**
 
 `build_repo_graph` computes a repo-specific path under `graph_dir` (same sanitization approach as `collection_name` in Task 5, for consistency) and delegates the actual graph-building call to `_run_codegraphcontext(repo_path, graph_path)` — a separate function so tests can mock just the CodeGraphContext call without needing the real dependency installed. Implement `_run_codegraphcontext`'s body against CodeGraphContext's verified current API (per the Step 0 note above).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/test_chatbot_graph.py -v`
 Expected: 2 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_graph.py tests/test_chatbot_graph.py
@@ -419,7 +421,7 @@ git commit -m "feat: chatbot_graph.py - one CodeGraphContext instance per repo_i
 - Consumes: `clone_or_pull` (Task 2), `chunk_file` (Task 3), `embed_texts` (Task 4), `ensure_collection`/`clear_collection`/`upsert_chunks` (Task 5), `build_repo_graph` (Task 6), `scripts.ai_review.chunk_contains_secret` (Phase 3)
 - Produces: `reindex_repo(repo_id: str, token: str, clone_dir: str, graph_dir: str, qdrant_client, embed_model=None) -> dict` — returns `{"files_indexed": int, "chunks_embedded": int, "chunks_skipped_secret": int}`. CLI: `python3 -m scripts.chatbot_indexer --repo-id <org/repo> --token <tok> --clone-dir <dir> --graph-dir <dir>`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 import os
@@ -464,21 +466,21 @@ def test_reindex_repo_embeds_clean_chunks(tmp_path):
     assert result["chunks_skipped_secret"] == 0
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m pytest tests/test_chatbot_indexer.py -v`
 Expected: `ModuleNotFoundError: No module named 'scripts.chatbot_indexer'`
 
-- [ ] **Step 3: Implement `reindex_repo` and the CLI in `scripts/chatbot_indexer.py`**
+- [x] **Step 3: Implement `reindex_repo` and the CLI in `scripts/chatbot_indexer.py`**
 
 Import `chunk_contains_secret` from `scripts.ai_review` directly (reuse, not reimplementation). Order: `clone_or_pull` → walk the cloned repo's files (same reviewable-extension list as `scripts/ai_review.py`'s `_REVIEWABLE_PATTERNS`, for consistency) → `chunk_file` each → `chunk_contains_secret` filter (drop matches, increment `chunks_skipped_secret`, never call `embed_texts` on them) → `embed_texts` the survivors, assigning each kept chunk a deterministic `id` (e.g. a hash of `file_path` + `chunk_index`, not a random UUID — irrelevant here since the whole collection is cleared first, but keeps ids stable if that ever changes) → `ensure_collection` + **`clear_collection`** (before upserting — Task 5's staleness fix) + `upsert_chunks` → `build_repo_graph`. Use `argparse` for the CLI, calling `reindex_repo` with a real `qdrant_client` constructed from `QDRANT_HOST`/`QDRANT_PORT` env vars.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m pytest tests/ -v`
 Expected: all passing (61 existing from Phases 1-3 + new tests from this plan's Tasks 2-7)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/chatbot_indexer.py tests/test_chatbot_indexer.py

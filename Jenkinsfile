@@ -1,4 +1,5 @@
 // Phases 2+3 — scanners, AI review, PR comment, status check.
+// Phase 4 — on a push to main/master, ask the chatbot to reindex this repo.
 // Secret found => abort immediately, before the AI Review stage can ever run.
 
 pipeline {
@@ -30,6 +31,7 @@ pipeline {
                         def branch = (env.GIT_BRANCH ?: env.BRANCH_NAME ?: 'HEAD').replaceFirst('^origin/', '')
                         if (branch in ['main', 'master']) {
                             currentBuild.result = 'NOT_BUILT'
+                            env.IS_MAIN_PUSH = 'true'
                             echo "Push to ${branch} — no PR to check. Skipping scanner stages."
                             return
                         }
@@ -125,8 +127,36 @@ pipeline {
                         // way, degrade to skipped rather than fail the whole pipeline. The
                         // real exception class/message goes to the console log, not into a
                         // guessed "credential not configured" reason.
-                        echo "AI Review stage did not complete, treating as skipped: ${e.class.simpleName}: ${e.getMessage()}"
+                        echo "AI Review stage did not complete, treating as skipped: ${e.toString()}"
                         sh '''python3 -c "import json; json.dump({'skipped': True, 'reason': 'AI Review stage error - see Jenkins console log'}, open('findings/ai_review.json', 'w'))"'''
+                    }
+                }
+            }
+        }
+
+        stage('Trigger Chatbot Reindex') {
+            when { expression { env.IS_MAIN_PUSH == 'true' } }
+            steps {
+                script {
+                    try {
+                        withCredentials([string(credentialsId: 'chatbot-reindex-secret', variable: 'REINDEX_SECRET')]) {
+                            // Secret goes to curl on stdin (-H @-), never in argv where
+                            // `ps` could see it. printf is a shell builtin, so it never
+                            // appears in a process listing either. Single-quoted Groovy
+                            // string: the shell, not Groovy, expands the variables.
+                            sh '''
+                                printf 'X-Reindex-Secret: %s\\n' "$REINDEX_SECRET" | \\
+                                  curl -fsS --max-time 10 -X POST -H @- \\
+                                  "${CHATBOT_INTERNAL_URL:-http://chatbot:8001}/internal/reindex/${GH_REPO}"
+                            '''
+                        }
+                    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException fie) {
+                        throw fie
+                    } catch (Exception e) {
+                        // Fire-and-forget (design doc): a reindex problem must never
+                        // fail the merge-to-main build. Covers an undefined
+                        // chatbot-reindex-secret credential and a chatbot that is down.
+                        echo "Chatbot reindex trigger failed, ignoring: ${e.toString()}"
                     }
                 }
             }

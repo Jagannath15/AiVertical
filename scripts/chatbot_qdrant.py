@@ -45,3 +45,26 @@ def upsert_chunks(client, repo_id: str, chunks: list, batch_size: int = _DEFAULT
             for chunk in batch
         ]
         client.upsert(collection_name=name, points=points)
+
+
+def search_chunks(client, repo_id: str, vector, limit: int = 8) -> list:
+    """Vector search inside ONE repo's own collection - there is no
+    cross-collection search path, so a caller can only ever read the repo
+    it names (and the app validates that name against the user's allowed
+    set before calling this). A repo that was never indexed yields []."""
+    name = collection_name(repo_id)
+    if not client.collection_exists(name):
+        return []
+    if hasattr(vector, "tolist"):
+        vector = vector.tolist()
+    points = client.query_points(
+        collection_name=name, query=list(vector), limit=limit, with_payload=True,
+    ).points
+    return [
+        {
+            "file_path": p.payload.get("file_path", ""),
+            "chunk_text": p.payload.get("chunk_text", ""),
+            "score": p.score,
+        }
+        for p in points
+    ]

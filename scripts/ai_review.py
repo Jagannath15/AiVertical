@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 from scripts.call_graph import build_graph, callers_of
+from scripts import xlang_call_graph
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TIMEOUT_SECONDS = 30
@@ -144,15 +145,27 @@ def _changed_function_qualnames(chunk: dict, graph: dict) -> list:
     return result
 
 
-def build_prompt(chunk: dict, graph: dict = None) -> str:
+def _callers_line(target: str, callers: list) -> str:
+    shown = callers[:MAX_CALLERS_SHOWN]
+    suffix = f", ... +{len(callers) - MAX_CALLERS_SHOWN} more" if len(callers) > MAX_CALLERS_SHOWN else ""
+    return f"Callers: {target} is called by: {', '.join(shown)}{suffix}"
+
+
+def build_prompt(chunk: dict, graph: dict = None, xlang_index: dict = None) -> str:
     parts = [_FINDING_SYSTEM_PROMPT, f"\nFile: {chunk['file']}", "```diff", chunk["diff"], "```"]
     if graph is not None:
         for qualname in _changed_function_qualnames(chunk, graph):
             callers = callers_of(graph, qualname)
             if callers:
-                shown = callers[:MAX_CALLERS_SHOWN]
-                suffix = f", ... +{len(callers) - MAX_CALLERS_SHOWN} more" if len(callers) > MAX_CALLERS_SHOWN else ""
-                parts.append(f"Callers: {qualname} is called by: {', '.join(shown)}{suffix}")
+                parts.append(_callers_line(qualname, callers))
+    if xlang_index is not None and xlang_call_graph.family_of(chunk["file"]):
+        # Same symbol-only context as the Python graph above, for JS/TS, Go,
+        # Java/C#, Ruby and PHP (scripts/xlang_call_graph.py).
+        ranges = _hunk_new_line_ranges(chunk["diff"])
+        for name in xlang_call_graph.changed_definitions(xlang_index, chunk["file"], ranges):
+            callers = xlang_call_graph.callers_of(xlang_index, chunk["file"], name)
+            if callers:
+                parts.append(_callers_line(f"{chunk['file']}:{name}", callers))
     return "\n".join(parts)
 
 
@@ -279,11 +292,17 @@ def main():
     chunks = build_chunks(file_diffs)
 
     graph = None
+    xlang_index = None
     if changed_files:
         try:
             graph = build_graph(".")
         except Exception:
             graph = None
+        if any(xlang_call_graph.family_of(f) for f in changed_files):
+            try:
+                xlang_index = xlang_call_graph.build_index(".")
+            except Exception:
+                xlang_index = None
 
     all_findings = []
     chunks_reviewed = 0
@@ -295,7 +314,7 @@ def main():
         if chunk_contains_secret(chunk["diff"]):
             secret_skipped += 1
             continue
-        prompt = build_prompt(chunk, graph)
+        prompt = build_prompt(chunk, graph, xlang_index)
         findings = call_llm(prompt, base_url, model, api_key)
         if findings is not None:
             chunks_reviewed += 1

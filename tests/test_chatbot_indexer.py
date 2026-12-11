@@ -181,3 +181,50 @@ def test_validate_repo_id_accepts_normal_repo():
 def test_reindex_repo_rejects_invalid_repo_id(tmp_path):
     with pytest.raises(ValueError):
         reindex_repo("..", "tok", str(tmp_path / "c"), str(tmp_path / "g"), MagicMock())
+
+
+# --- files the graph may see: only reviewable files that passed the scan ---
+
+from scripts.chatbot_indexer import _prune_to_cleared
+
+
+def test_prune_keeps_only_cleared_files_and_git_dir(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("x")
+    (tmp_path / "pkg").mkdir()
+    keep = tmp_path / "pkg" / "ok.py"
+    keep.write_text("x")
+    (tmp_path / "settings.yaml").write_text("password: hunter2")
+    (tmp_path / "flagged.py").write_text("KEY=...")
+    os.symlink(keep, tmp_path / "link.py")
+    os.symlink(tmp_path / "pkg", tmp_path / "linkdir")
+
+    removed = _prune_to_cleared(str(tmp_path), {str(keep)})
+
+    assert removed == 4
+    assert keep.exists() and (tmp_path / ".git" / "config").exists()
+    for gone in ("settings.yaml", "flagged.py", "link.py", "linkdir"):
+        assert not os.path.lexists(tmp_path / gone)
+
+
+def test_reindex_graph_never_sees_flagged_or_unscanned_files(tmp_path):
+    clone_dir = tmp_path / "clone"
+    clone_dir.mkdir()
+    (clone_dir / "clean.py").write_text("def ok():\n    pass\n")
+    (clone_dir / "leak.py").write_text("SECRET\n")
+    (clone_dir / "deploy.yaml").write_text("token: abc\n")
+    seen_by_graph = []
+
+    def fake_graph(repo_id, repo_path, graph_dir):
+        seen_by_graph.extend(sorted(os.listdir(repo_path)))
+        return "g"
+
+    with patch("scripts.chatbot_indexer.clone_or_pull"), \
+         patch("scripts.chatbot_indexer.build_repo_graph", side_effect=fake_graph), \
+         patch("scripts.chatbot_indexer.chunk_contains_secret", side_effect=lambda t: "SECRET" in t), \
+         patch("scripts.chatbot_indexer.embed_texts", side_effect=lambda texts, model=None: [[0.1]] * len(texts)):
+        result = reindex_repo("org/repo", "tok", str(clone_dir), str(tmp_path / "g"), MagicMock())
+
+    assert seen_by_graph == ["clean.py"]
+    assert result["files_pruned_before_graph"] == 2
+    assert result["chunks_skipped_secret"] == 1

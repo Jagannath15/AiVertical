@@ -61,6 +61,40 @@ def _walk_reviewable_files(clone_dir: str) -> list:
     return found
 
 
+def _prune_to_cleared(clone_dir: str, cleared: set) -> int:
+    """Deletes every file in the clone working tree (outside .git) that is
+    not in `cleared` - the reviewable, decodable files that passed the
+    secret scan - and every symlink. Returns how many were removed.
+
+    Runs before CodeGraphContext indexes the clone: cgc stores file CONTENTS
+    in its graph DB and indexes far more than code (it was seen indexing
+    .md/.txt/.yaml files that the secret scan never looks at), so without
+    this a secret in a config file or a flagged file would sit in the graph
+    store. Fail-closed: anything not positively cleared is gone. The clone
+    is the chatbot's own throwaway working copy; the next clone_or_pull's
+    `reset --hard` + `clean -fdx` restores it before the next scan."""
+    cleared_real = {os.path.realpath(p) for p in cleared}
+    removed = 0
+    for dirpath, dirnames, filenames in os.walk(clone_dir):
+        if os.path.realpath(dirpath) == os.path.realpath(clone_dir):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+        for d in list(dirnames):
+            full = os.path.join(dirpath, d)
+            if os.path.islink(full):
+                os.unlink(full)
+                dirnames.remove(d)
+                removed += 1
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full) or os.path.realpath(full) not in cleared_real:
+                try:
+                    os.unlink(full)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
 def _chunk_id(repo_id: str, rel_path: str, chunk_index: int) -> str:
     return str(uuid.uuid5(_ID_NAMESPACE, f"{repo_id}:{rel_path}:{chunk_index}"))
 
@@ -94,6 +128,7 @@ def reindex_repo(repo_id: str, token: str, clone_dir: str, graph_dir: str, qdran
         files = _walk_reviewable_files(clone_dir)
         chunks_skipped_secret = 0
         kept_chunks = []
+        cleared_files = set()
 
         for file_path in files:
             try:
@@ -107,6 +142,7 @@ def reindex_repo(repo_id: str, token: str, clone_dir: str, graph_dir: str, qdran
                 chunks_skipped_secret += len(file_chunks)
                 continue
 
+            cleared_files.add(file_path)
             rel_path = os.path.relpath(file_path, clone_dir).replace(os.sep, "/")
             for chunk in file_chunks:
                 chunk["rel_path"] = rel_path
@@ -138,19 +174,23 @@ def reindex_repo(repo_id: str, token: str, clone_dir: str, graph_dir: str, qdran
                 for c, v in zip(kept_chunks, vectors)
             ])
 
+        files_pruned = _prune_to_cleared(clone_dir, cleared_files)
         build_repo_graph(repo_id, clone_dir, graph_dir)
 
         return {
             "files_indexed": len(files),
             "chunks_embedded": chunks_embedded,
             "chunks_skipped_secret": chunks_skipped_secret,
+            "files_pruned_before_graph": files_pruned,
         }
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-id", required=True)
-    parser.add_argument("--clone-dir", required=True)
+    parser.add_argument("--clone-dir", required=True,
+                        help="the indexer's OWN working copy: it is reset, cleaned and pruned "
+                             "on every run - never point this at a checkout you work in")
     parser.add_argument("--graph-dir", required=True)
     args = parser.parse_args()
 

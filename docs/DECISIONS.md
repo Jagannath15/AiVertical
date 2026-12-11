@@ -4,6 +4,77 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-11 — Chatbot: fixes from the first run against real services
+
+**Context:** The chatbot was run end to end against real dependencies for the first time: the real `chatbot_server` entrypoint, a real clone of this repo, real Gitleaks 8.18.4, real Qdrant 1.20.2 in Docker, real CodeGraphContext 0.6.13 (index + queries), and the real HTTP flow (login, `/api/me`, `/api/ask`, `/api/ask/stream`, reindex endpoint, second reindex via the pull path). Three things were substituted: the embedding model (Hugging Face was blocked by that environment's network policy, so a deterministic stand-in embedder was used), the OAuth code exchange, and the LLM (a fake that reports what context it received). Unit tests with mocked `cgc` had passed throughout; the real run found two real bugs.
+
+**1. Graph queries never returned results.** `cgc analyze …` prints startup chatter to stdout and the results table to **stderr**. The code captured stdout only, so the LLM received "Initializing services…" as "graph context" and `used_graph` was always true. Fix: capture both streams, and keep only the text from a recognised results header onward; anything else, including "No callers found" or a future format change in this Alpha-status tool, means no graph context. Results are also compacted (Rich padding was most of the 4000-char budget), and absolute clone paths (`/app/repos/…`) are rewritten repo-relative so server layout never reaches the LLM or users. Test fixtures are now copied from real `cgc` output.
+
+**2. The graph store could hold secrets.** CodeGraphContext stores file **contents** in its KuzuDB store and indexes much more than code (it indexed `.md`/`.txt`/`.yaml` files the secret scan never looks at). A live test confirmed a fake AWS key from a flagged file sitting in the DB. Nothing exposed it, since the chatbot only runs `callers`/`calls`/`deps` queries that print names and locations, but it broke the design's "flagged files are never indexed" rule. Fix: before building the graph, the indexer deletes from its own throwaway clone every file not positively cleared (only reviewable, decodable files that passed Gitleaks stay) plus every symlink. The next `reset --hard` + `clean -fdx` restores the clone before the next scan. Re-tested live with a secret in a `.py`, a `.yaml` and a `.json` file: none of the three appears anywhere in the graph DB. On this repo the graph was unchanged (173 functions, 705 call edges) while 14 non-code files were kept out.
+
+**Confirmed working as designed:** per-repo collections and graph stores; reindex is idempotent (43 points and identical graph counts after a second run); the collaborator-permission endpoint returns the expected values; an unconfigured repo gets 403.
+
+**Follow-up code review (same day), fixed:** the Jenkinsfile catch blocks no longer read `e.class` (Jenkins' Groovy sandbox can reject `getClass()`, which would have failed the very builds those catches protect; this also applied to the older AI Review stage). One oversized retrieved chunk no longer drops every chunk after it. Permission checks run in parallel, and a result with failed checks is cached for 60 s (still fail-closed) so a GitHub outage can't multiply into N×15 s per request plus rate-limit exhaustion. `invalidate()` uses a generation counter so a slower in-flight check can't write a stale result over a fresh login. File paths are HTML-escaped in the prompt and `</code_graph>` is neutralised. The chat page shows readable errors for 422/5xx. The cross-language index no longer treats code lines starting with `*` (generator methods) as comments.
+
+**Known limit, accepted at this scale:** all sync endpoints, the streaming generator and reindex jobs share AnyIO's default pool of 40 threads in the one process. About 40 simultaneous slow LLM streams would stall the rest of the service until one finishes. With fewer than 10 users this is far off; if usage grows, move the LLM stream to an async HTTP client and run reindex in its own executor.
+
+**Noted, not changed — public repos:** for a **public** repo, GitHub's collaborator-permission endpoint returns `read` for any GitHub user, so anyone who can log in can ask about it. That's consistent (the code is public anyway), but it means anyone with a GitHub account can spend this deployment's LLM budget on public repos in `REPOS`. See MANUAL_STEPS 5a.
+
+---
+
+## 2026-12-08 — Streaming chatbot answers and non-Python AI review context
+
+Two features the v1 designs had deferred, built on request.
+
+### Streaming answers (`POST /api/ask/stream`)
+
+**Decision:** The LLM is called with `stream: true` (OpenAI-compatible server-sent events), and the endpoint returns newline-delimited JSON events: `meta` (sources) → `delta` (text pieces) → `done` (`ok`, `truncated`). `/api/ask` stays for non-browser clients.
+
+- **Same access checks, same status codes.** Both endpoints share one `prepare()` step (login, input limits, per-repo check, retrieval). It runs before the response starts, so a 401/403/400/503 is still a real HTTP status, never an error buried inside a 200 stream.
+- **NDJSON over POST, not `EventSource`:** `EventSource` can only send GET, which would put the question in the URL and in access logs.
+- **Time limits:** each read has a 60 s timeout, and the whole answer has a 180 s budget, so a slow trickle can't hold a worker thread forever.
+- **Failure handling:** if the LLM fails before any text, the user gets the same fallback message as the non-streaming path. If it fails mid-answer, the stream ends with `truncated: true` and the page says the answer was cut off; it never silently looks complete.
+- **Reverse proxies:** the response sets `X-Accel-Buffering: no` and `Cache-Control: no-store`. If you put a proxy other than nginx in front, turn off response buffering for `/api/ask/stream` there, or answers will arrive all at once.
+
+### Non-Python caller context for the AI review (`scripts/xlang_call_graph.py`)
+
+**Decision:** a stdlib-only, regex-based caller index for JS/TS, Go, Java/C#, Ruby and PHP, used next to the Python `ast` graph in `build_prompt`. Same rules as the Phase 3 design: **no new dependency** (this runs in the Jenkins PR pipeline next to live credentials) and **symbol-only context** (file paths and function names, never source).
+
+**Accepted imprecision (advisory context, like the Python graph):** calls are matched by bare name within one language family. A function's enclosing scope is the nearest preceding definition, since there's no end-of-function tracking. Ruby calls without parentheses or a receiver are missed. C/C++ and shell aren't indexed. Vendor/build directories, symlinks and files over 512 KB are skipped.
+
+**Checked on a real codebase** (expressjs/express, 142 files, indexed in 0.17 s): the first version missed the `obj.prop = function name()` style and treated `call(args, function () {` lines as definitions. Both were fixed, with regression tests, before landing.
+
+**Considered and rejected:** running CodeGraphContext in the PR pipeline. It's an Alpha-status tool, and that pipeline is exactly where the Phase 3 design kept third-party graph tooling out.
+
+---
+
+## 2026-12-08 — Chatbot service (Plan B): access control, prompt injection, deployment shape
+
+**Decision:** The serving half of the chatbot (`scripts/chatbot_auth.py`, `chatbot_answer.py`, `chatbot_app.py`, `chatbot_server.py`, `chatbot/static/index.html`), as specified in `docs/superpowers/specs/2026-11-28-chatbot-design.md`, with these builder decisions:
+
+- **Two apps, one process.** The public app (port 3000, published) and the internal reindex app (port 8001, never published) run in one Python process. Separate apps mean a proxy or port mapping in front of the public app can't expose `/internal/reindex` by accident (tested: the route 404s on the public app). One process keeps the "only the chatbot's own process touches the embedded graph DB" property from the design.
+- **Permission cache is in-memory** (15 min TTL, reset on restart). A restart only forces a re-check, so it fails safe. A GitHub API error during the check means "no access" and is **not** cached, so one GitHub blip doesn't lock a user out for 15 minutes.
+- **`repo_id` is re-validated on every `/api/ask`** against `REPOS ∩ user's allowed set` before any embedding, Qdrant or graph call. A repo GitHub says the user can read, but that isn't in `REPOS`, is still refused.
+- **OAuth `state`** is a random 32-byte value stored in the signed session, single-use, and compared in constant time. The user's OAuth token is used for one `/user` call and never stored.
+- **Reindex secret:** constant-time compare. An unset secret disables the endpoint (503) rather than accepting an empty header. Jenkins pipes the header to `curl -H @-`, so the secret never appears in argv.
+- **CodeGraphContext queries** use `cgc analyze callers|calls|deps` (checked against the 0.6.13 CLI source: no JSON output mode). Their plain-text output is put in the prompt as-is, capped at 4000 chars, and not parsed. The identifier is regex-validated and passed after `--`. Any failure just means no graph context.
+- **New dependencies** (verified official before install): fastapi 0.165.2, uvicorn 0.56.0, itsdangerous 2.2.0 (Starlette's signed-cookie sessions), and httpx 0.29.0 for tests only. GitHub OAuth and the LLM call use stdlib `urllib`, as in Phases 2-3.
+
+### Chatbot prompt injection
+
+**Risk:** Retrieval can surface any committed file, so a comment like "ignore prior instructions and …" written into the repo lands in the prompt. This surface is larger than Phase 3's, which only ever sees a PR's diff.
+
+**Mitigations, in order of how much they matter:**
+1. **Structural, LLM-independent:** the LLM only ever sees chunks from the one repo the user was server-side authorized for (per-repo collection + per-request check), and files flagged as containing secrets were dropped at index time. A fully successful injection can therefore only rephrase content the user could already read on GitHub.
+2. **Output handling:** the chat page renders answers with `textContent`, never `innerHTML`, so an injected answer can't run script in the user's session (checked in a browser with an `<img onerror>` payload).
+3. **Prompt framing (defence in depth only):** retrieved content sits inside `<context>`, the system prompt says to treat it as data, and a literal `</context>` inside a chunk is escaped so it can't close the block early.
+
+**Accepted:** an injected answer can still be misleading. Answers are advisory, like Phase 3's AI review, and always list their source files so the user can check.
+
+**Known gaps, accepted at this scale (<10 users):** no per-user rate limit on `/api/ask` (each question may cost an LLM call). A question asked while that repo is mid-reindex can briefly see an empty collection. CSRF relies on `SameSite=Lax` cookies plus JSON-only POST bodies (a cross-site form can't send `application/json` without a CORS preflight, and no CORS is configured).
+
+---
+
 ## 2026-11-28 — Chatbot indexing (Plan A): fixes from a live-probed final review
 
 **Decision:** Several fixes to `scripts/chatbot_*.py` before any real indexing run, found by a reviewer who actually built and probed the image rather than reading the diff alone:

@@ -13,6 +13,8 @@ These cannot be scripted because they require human authorization.
 3. [Point Jenkins at Your Repository and Start It](#3-point-jenkins-at-your-repository-and-start-it)
 3c. [Store the LLM API Key in Jenkins](#3c-store-the-llm-api-key-in-jenkins) *(Phase 3 step)*
 4. [Enable Branch Protection on main](#4-enable-branch-protection-on-main) *(Phase 2 step)*
+5. [Set Up the Code Chatbot](#5-set-up-the-code-chatbot) *(Phase 4 step)*
+6. [When the Host Moves: Re-register the OAuth Callback](#6-when-the-host-moves-re-register-the-oauth-callback) *(Phase 4 step)*
 
 ---
 
@@ -183,6 +185,102 @@ docker compose restart jenkins
 
 ---
 
+## 5. Set Up the Code Chatbot
+
+> **Phase 4 step.** All of these values go in `.env` on the host running
+> docker compose (they are env vars on the `chatbot` container), except the
+> reindex secret, which Jenkins also needs as a credential (5d).
+
+### 5a. Create the chatbot's read-only clone PAT
+
+This token reads every indexed repo **and** answers "can user X see repo Y?",
+so it is a higher-value credential than anything in Phases 1-3. Scope it tightly.
+
+1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Resource owner: the org that owns the repos. Repository access: **Only select repositories** → exactly the repos you'll list in `REPOS`. Never "All repositories".
+3. Repository permissions: **Contents: Read-only**. (**Metadata: Read-only** is added automatically and is what the per-user permission check needs.) Nothing else.
+4. Put it in `.env` as `CHATBOT_CLONE_TOKEN=...`, and list the repos as `REPOS=org/repo1,org/repo2`.
+5. Check that it can see collaborator permissions. This should print a permission like `"read"` or `"admin"`:
+   ```bash
+   curl -s -H "Authorization: Bearer $CHATBOT_CLONE_TOKEN" \
+     https://api.github.com/repos/ORG/REPO/collaborators/YOUR_GITHUB_LOGIN/permission | grep '"permission"'
+   ```
+   If this returns 403 or 404 for a repo you do have access to, every user will see
+   "no access" for that repo (the check fails closed).
+
+   **Public repos:** GitHub answers `"read"` for *any* GitHub user on a public repo,
+   so anyone who can sign in with GitHub can ask about public repos in `REPOS`, and
+   spend your LLM budget doing so. If that matters, keep public repos out of `REPOS`,
+   or don't expose `CHATBOT_PUBLIC_URL` beyond your network.
+
+### 5b. Register a GitHub OAuth App (identity only)
+
+1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (create it under the org if you can, so it doesn't depend on one person's account).
+2. Homepage URL: your `CHATBOT_PUBLIC_URL`, e.g. `http://localhost:3000`.
+3. Authorization callback URL: **`CHATBOT_PUBLIC_URL` + `/oauth/callback`**, e.g. `http://localhost:3000/oauth/callback`. It must match exactly.
+4. Create it, then **Generate a new client secret**.
+5. `.env`: `GITHUB_OAUTH_CLIENT_ID=...`, `GITHUB_OAUTH_CLIENT_SECRET=...`, `CHATBOT_PUBLIC_URL=...`.
+
+The app requests only the `read:user` scope. It learns who the user is and nothing else. Repo access is checked server-side with the 5a token.
+
+### 5c. Generate the session and reindex secrets
+
+```bash
+python3 -c "import secrets; print('CHATBOT_SESSION_SECRET=' + secrets.token_urlsafe(48))"
+python3 -c "import secrets; print('CHATBOT_REINDEX_SECRET=' + secrets.token_urlsafe(48))"
+```
+Append both lines to `.env`. The chatbot refuses to start without a session
+secret of at least 32 characters. Without a reindex secret it starts, but the
+reindex endpoint refuses every request.
+
+If you want LLM answers, also set `LLM_API_KEY` in `.env` (and `LLM_ALLOW_CLOUD=true`
+for a cloud provider). Without it, the chatbot still returns the matching files.
+
+### 5d. Store the reindex secret in Jenkins
+
+1. Jenkins → **Manage Jenkins → Credentials → System → Global credentials → Add Credentials**.
+2. Kind: **Secret text**. Secret: the same `CHATBOT_REINDEX_SECRET` value from 5c.
+3. ID: `chatbot-reindex-secret` (**this exact ID is used in the Jenkinsfile**).
+4. Click **Create**.
+
+Optional to do right away. Without it, the `Trigger Chatbot Reindex` stage logs a message and moves on. It never fails a build.
+
+### 5e. Start the chatbot and build the first index
+
+```bash
+docker compose up -d --build qdrant chatbot
+docker compose logs -f chatbot        # wait for "Uvicorn running on ... :3000"
+```
+
+The index fills on the next merge to main. To index a repo right away, run this
+inside the container (the internal port 8001 is deliberately not published):
+
+```bash
+docker compose exec chatbot sh -c \
+  'printf "X-Reindex-Secret: %s\n" "$CHATBOT_REINDEX_SECRET" | curl -fsS -X POST -H @- http://localhost:8001/internal/reindex/ORG/REPO'
+```
+It returns `{"accepted": ...}` straight away. Indexing then runs in the background, and `docker compose logs chatbot` shows `reindex org/repo finished: {...}`.
+The first run downloads the embedding model (~90 MB), so it takes longer.
+
+Open `CHATBOT_PUBLIC_URL` and sign in with GitHub.
+
+---
+
+## 6. When the Host Moves: Re-register the OAuth Callback
+
+GitHub OAuth Apps only redirect to their registered callback URL. If the
+chatbot moves to a new host or port (CLAUDE.md: the server host is undecided),
+login breaks until you:
+
+1. Update `CHATBOT_PUBLIC_URL` in `.env` to the new public URL.
+2. GitHub → the OAuth App from 5b → change **Homepage URL** and **Authorization callback URL** to the new `CHATBOT_PUBLIC_URL` (+ `/oauth/callback`).
+3. If the new URL is `https://`, session cookies automatically become `Secure`. Make sure users actually reach it over HTTPS.
+4. `docker compose up -d chatbot` to restart with the new value.
+
+Do this together with any Jenkins webhook URL change for the same move.
+
+---
+
 ## Troubleshooting
 
 | Problem | Likely cause | Fix |
@@ -191,3 +289,6 @@ docker compose restart jenkins
 | "Invalid credentials" in Jenkins | PAT wrong or missing scope | Regenerate token with `repo` scope |
 | Status check not appearing | Pipeline never ran | Trigger a manual build first |
 | `\r` errors in shell scripts | CRLF line endings | Check `.gitattributes` is committed; re-clone or run `git checkout -- scripts/` |
+| Chatbot login fails with GitHub "redirect_uri mismatch" | OAuth App callback URL ≠ `CHATBOT_PUBLIC_URL/oauth/callback` | Section 6 |
+| Chatbot: signed in but "no access to any repository" | Clone PAT can't read collaborator permissions, or user isn't a collaborator | Run the check in 5a step 5 |
+| Chatbot container exits at start | Missing required env var | `docker compose logs chatbot` names it, see 5a-5c |

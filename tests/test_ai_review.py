@@ -235,3 +235,53 @@ def test_build_prompt_caps_caller_list():
     chunk = {"file": "a.py", "diff": "@@ -1,10 +1,10 @@\n+x\n", "chunk_index": 0, "chunk_count": 1}
     prompt = build_prompt(chunk, graph)
     assert "more" in prompt
+
+
+# --- non-Python caller context (scripts/xlang_call_graph.py) ---
+
+from scripts.xlang_call_graph import build_index
+
+
+def _js_repo(tmp_path):
+    (tmp_path / "util.js").write_text(
+        "function touched() {\n  return 1;\n}\n" + "\n" * 40 + "function untouched() {\n}\n")
+    (tmp_path / "app.ts").write_text("function main() {\n  touched();\n  untouched();\n}\n")
+    return build_index(str(tmp_path))
+
+
+def test_build_prompt_adds_js_callers_for_changed_functions_only(tmp_path):
+    index = _js_repo(tmp_path)
+    chunk = {"file": "util.js", "diff": "@@ -1,3 +1,3 @@\n+x\n", "chunk_index": 0, "chunk_count": 1}
+    prompt = build_prompt(chunk, None, index)
+    assert "Callers: util.js:touched is called by: app.ts:main" in prompt
+    assert "untouched" not in prompt
+
+
+def test_build_prompt_xlang_context_is_symbol_only(tmp_path):
+    index = _js_repo(tmp_path)
+    chunk = {"file": "util.js", "diff": "@@ -1,3 +1,3 @@\n+x\n", "chunk_index": 0, "chunk_count": 1}
+    callers_lines = [l for l in build_prompt(chunk, None, index).splitlines() if l.startswith("Callers:")]
+    assert callers_lines == ["Callers: util.js:touched is called by: app.ts:main"]
+
+
+def test_build_prompt_ignores_xlang_index_for_python_and_unsupported_files(tmp_path):
+    index = _js_repo(tmp_path)
+    for f in ("a.py", "run.sh", "Dockerfile"):
+        chunk = {"file": f, "diff": "@@ -1,3 +1,3 @@\n+x\n", "chunk_index": 0, "chunk_count": 1}
+        assert "Callers:" not in build_prompt(chunk, None, index)
+
+
+def test_main_sends_js_caller_context_to_llm(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("LLM_MODEL", "m")
+    monkeypatch.setenv("MERGE_BASE", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    _js_repo(tmp_path)
+    prompts = []
+    with patch("scripts.ai_review.get_changed_files", return_value=["util.js"]), \
+         patch("scripts.ai_review.get_file_diff", return_value="@@ -1,3 +1,3 @@\n+x\n"), \
+         patch("scripts.ai_review.chunk_contains_secret", return_value=False), \
+         patch("scripts.ai_review.call_llm", side_effect=lambda p, *a, **k: prompts.append(p) or []):
+        main()
+    assert len(prompts) == 1
+    assert "Callers: util.js:touched is called by: app.ts:main" in prompts[0]
