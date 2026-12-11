@@ -29,7 +29,7 @@ Install command: `pip install fastapi==0.165.2 uvicorn==0.56.0 itsdangerous==2.2
 
 - **Permission cache:** in-memory dict, 15-minute TTL, reset on restart. A restart just forces a re-check, so it fails safe.
 - **Routing heuristic:** regexes for "who calls X" / "callers of X" / "where is X called" go to `cgc analyze callers`, "what does X call" goes to `cgc analyze calls`, and "what imports X" / "dependencies of X" go to `cgc analyze deps`. Anything else is vector search only. Vector search always runs.
-- **CodeGraphContext query surface:** CLI only (checked in the 0.6.13 wheel). `analyze callers|calls|deps` print Rich tables with no JSON mode, so the plain-text output (NO_COLOR, wide COLUMNS, capped at 4000 chars) goes into the prompt as-is. Nothing parses it. Any failure or timeout means the answer has no graph context. The identifier is regex-validated and passed after `--`.
+- **CodeGraphContext query surface:** CLI only (checked in the 0.6.13 wheel). `analyze callers|calls|deps` print Rich tables with no JSON mode. *Corrected after the first real run (DECISIONS 2026-12-11):* the results go to stderr, so both streams are captured. Only the section after a recognised results header is kept, compacted and with repo-relative paths, capped at 4000 chars. Anything else means no graph context. The identifier is regex-validated and passed after `--`. The indexer also prunes non-cleared files from the clone before `cgc index`, because cgc stores file contents.
 - **Chat UI:** one static HTML page with vanilla JS and no build step.
 
 ## Tasks

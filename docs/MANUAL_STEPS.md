@@ -208,6 +208,11 @@ so it is a higher-value credential than anything in Phases 1-3. Scope it tightly
    If this returns 403 or 404 for a repo you do have access to, every user will see
    "no access" for that repo (the check fails closed).
 
+   **Public repos:** GitHub answers `"read"` for *any* GitHub user on a public repo,
+   so anyone who can sign in with GitHub can ask about public repos in `REPOS`, and
+   spend your LLM budget doing so. If that matters, keep public repos out of `REPOS`,
+   or don't expose `CHATBOT_PUBLIC_URL` beyond your network.
+
 ### 5b. Register a GitHub OAuth App (identity only)
 
 1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (create it under the org if you can, so it doesn't depend on one person's account).

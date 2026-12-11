@@ -4,6 +4,20 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-11 — Chatbot: fixes from the first run against real services
+
+**Context:** The chatbot was run end to end against real dependencies for the first time: the real `chatbot_server` entrypoint, a real clone of this repo, real Gitleaks 8.18.4, real Qdrant 1.20.2 in Docker, real CodeGraphContext 0.6.13 (index + queries), and the real HTTP flow (login, `/api/me`, `/api/ask`, `/api/ask/stream`, reindex endpoint, second reindex via the pull path). Three things were substituted: the embedding model (Hugging Face was blocked by that environment's network policy, so a deterministic stand-in embedder was used), the OAuth code exchange, and the LLM (a fake that reports what context it received). Unit tests with mocked `cgc` had passed throughout; the real run found two real bugs.
+
+**1. Graph queries never returned results.** `cgc analyze …` prints startup chatter to stdout and the results table to **stderr**. The code captured stdout only, so the LLM received "Initializing services…" as "graph context" and `used_graph` was always true. Fix: capture both streams, and keep only the text from a recognised results header onward; anything else, including "No callers found" or a future format change in this Alpha-status tool, means no graph context. Results are also compacted (Rich padding was most of the 4000-char budget), and absolute clone paths (`/app/repos/…`) are rewritten repo-relative so server layout never reaches the LLM or users. Test fixtures are now copied from real `cgc` output.
+
+**2. The graph store could hold secrets.** CodeGraphContext stores file **contents** in its KuzuDB store and indexes much more than code (it indexed `.md`/`.txt`/`.yaml` files the secret scan never looks at). A live test confirmed a fake AWS key from a flagged file sitting in the DB. Nothing exposed it, since the chatbot only runs `callers`/`calls`/`deps` queries that print names and locations, but it broke the design's "flagged files are never indexed" rule. Fix: before building the graph, the indexer deletes from its own throwaway clone every file not positively cleared (only reviewable, decodable files that passed Gitleaks stay) plus every symlink. The next `reset --hard` + `clean -fdx` restores the clone before the next scan. Re-tested live with a secret in a `.py`, a `.yaml` and a `.json` file: none of the three appears anywhere in the graph DB. On this repo the graph was unchanged (173 functions, 705 call edges) while 14 non-code files were kept out.
+
+**Confirmed working as designed:** per-repo collections and graph stores; reindex is idempotent (43 points and identical graph counts after a second run); the collaborator-permission endpoint returns the expected values; an unconfigured repo gets 403.
+
+**Noted, not changed — public repos:** for a **public** repo, GitHub's collaborator-permission endpoint returns `read` for any GitHub user, so anyone who can log in can ask about it. That's consistent (the code is public anyway), but it means anyone with a GitHub account can spend this deployment's LLM budget on public repos in `REPOS`. See MANUAL_STEPS 5a.
+
+---
+
 ## 2026-12-08 — Streaming chatbot answers and non-Python AI review context
 
 Two features the v1 designs had deferred, built on request.
