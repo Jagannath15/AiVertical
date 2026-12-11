@@ -4,6 +4,7 @@ One ordered path from a fresh clone to a working platform: Jenkins scanning PRs
 with an AI review, and the code chatbot answering questions about your repos.
 Plan on about an hour, most of it waiting for the first image build.
 
+[`GUIDE.md`](GUIDE.md) explains the features and how to test each one end to end.
 `docs/MANUAL_STEPS.md` has the background and screenshots-level detail for each
 step; this page is the checklist. Do the steps in order.
 

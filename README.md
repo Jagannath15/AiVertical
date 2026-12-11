@@ -41,6 +41,7 @@ whole path, in order, with a troubleshooting table.
 | `scripts/` | Scanners' glue, AI review, PR comment, chatbot service, setup and preflight scripts |
 | `chatbot/` | Chatbot image and its web page |
 | `tests/` | Unit tests (`pip install -r requirements-dev.txt && python3 -m pytest tests/`) |
+| `docs/GUIDE.md` | Features, architecture, setup and end-to-end tests in detail |
 | `docs/FIRST_RUN.md` | First-run checklist |
 | `docs/MANUAL_STEPS.md` | Detail for each manual step, moving hosts, troubleshooting |
 | `docs/DECISIONS.md` | Why things are the way they are, most recent first |
