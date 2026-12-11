@@ -60,7 +60,7 @@ _FAMILIES = {
             # Object-literal members: name: function(...) / name: (...) =>
             re.compile(rf"^\s*({_JS_IDENT})\s*:\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>)"),
             re.compile(rf"^\s*(?:(?:public|private|protected|static|async|readonly|override|get|set)\s+)*"
-                       rf"({_JS_IDENT})\s*\([^()]*\)\s*(?::\s*[^{{=()]+)?\{{\s*$"),
+                       rf"\*?\s*({_JS_IDENT})\s*\([^()]*\)\s*(?::\s*[^{{=()]+)?\{{\s*$"),
         ],
         "calls": [re.compile(rf"({_JS_IDENT})\s*(?:<[^<>()]*>)?\s*\(")],
         "comments": ("//", "/*", "*"),
@@ -109,6 +109,21 @@ def _def_name(family: str, match):
     return None if name in _CONTROL else name
 
 
+def _is_comment(stripped: str, markers) -> bool:
+    """A bare `*` marker only counts as a comment in the block-comment style
+    (`* text`, `*/`, a lone `*`), so JS/TS generator methods (`*items() {`)
+    and lines continuing a multiplication are still scanned."""
+    for marker in markers:
+        if not stripped.startswith(marker):
+            continue
+        if marker != "*":
+            return True
+        rest = stripped[1:]
+        if not rest or rest[0] in " \t/":
+            return True
+    return False
+
+
 def scan_source(family: str, text: str):
     """Returns (defs, calls): defs = [(lineno, name)] sorted by line;
     calls = [(lineno, name)]. Pure function - the unit under test."""
@@ -117,7 +132,7 @@ def scan_source(family: str, text: str):
     defs, calls = [], []
     for lineno, line in enumerate(text.splitlines(), start=1):
         stripped = line.lstrip()
-        if not stripped or stripped.startswith(spec["comments"]):
+        if not stripped or _is_comment(stripped, spec["comments"]):
             continue
         def_name = None
         for pattern in spec["defs"]:

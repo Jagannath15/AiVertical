@@ -7,6 +7,7 @@ them as untrusted data, but that is defence in depth only: access control
 dropping are what actually bound the damage, and neither depends on the LLM
 behaving.
 """
+import html
 import json
 import re
 import time
@@ -61,8 +62,10 @@ def classify_question(question: str):
 
 
 def _sanitize_block(text: str) -> str:
-    # Keep retrieved content from closing our delimiter early.
-    return text.replace("</context>", "<\\/context>").replace("</file>", "<\\/file>")
+    # Keep retrieved content from closing one of our delimiters early.
+    for tag in ("</context>", "</file>", "</code_graph>"):
+        text = text.replace(tag, "<\\/" + tag[2:])
+    return text
 
 
 def build_messages(question: str, chunks: list, graph_text, mode: str) -> list:
@@ -71,10 +74,14 @@ def build_messages(question: str, chunks: list, graph_text, mode: str) -> list:
     parts = []
     used = 0
     for chunk in chunks:
-        block = (f'<file path="{_sanitize_block(chunk["file_path"])}">\n'
-                 f'{_sanitize_block(chunk["chunk_text"])}\n</file>')
+        # File names are committer-controlled: escape them for the attribute
+        # so a name like `x"><system>...` can't add framing of its own.
+        path = html.escape(chunk["file_path"], quote=True)
+        block = f'<file path="{path}">\n{_sanitize_block(chunk["chunk_text"])}\n</file>'
         if used + len(block) > MAX_CONTEXT_CHARS:
-            break
+            # `continue`, not `break`: one oversized chunk (minified JS, a
+            # long data line) must not push every smaller chunk out too.
+            continue
         parts.append(block)
         used += len(block)
     if graph_text:

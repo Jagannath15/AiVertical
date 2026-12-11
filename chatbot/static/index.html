@@ -68,9 +68,25 @@ function addMessage(cls, text, sources) {
   return div;
 }
 
+// FastAPI's `detail` is a string for our own errors but an array of
+// objects for request-validation (422) errors.
+function errorText(detail, status) {
+  if (Array.isArray(detail)) return detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
+  return detail || ("HTTP " + status);
+}
+
+function showFatal(text) {
+  const p = document.createElement("p");
+  p.className = "center";
+  p.textContent = text;
+  document.querySelector("main").prepend(p);
+}
+
 async function init() {
-  const res = await fetch("/api/me");
+  let res;
+  try { res = await fetch("/api/me"); } catch (_) { showFatal("Can't reach the chatbot server. Try reloading."); return; }
   if (res.status === 401) { $("signed-out").hidden = false; return; }
+  if (!res.ok) { showFatal("The chatbot is unavailable right now (HTTP " + res.status + "). Try again later."); return; }
   const me = await res.json();
   const who = $("who");
   who.textContent = me.user + " · ";
@@ -112,9 +128,9 @@ async function askStreaming(payload) {
   });
   if (res.status === 401) { location.reload(); return null; }
   if (!res.ok) {
-    let detail = res.status;
-    try { detail = (await res.json()).detail || detail; } catch (_) {}
-    return { error: detail };
+    let detail = null;
+    try { detail = (await res.json()).detail; } catch (_) {}
+    return { error: errorText(detail, res.status) };
   }
   const bubble = addMessage("bot", "");
   const text = document.createElement("span");

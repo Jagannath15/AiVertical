@@ -142,18 +142,50 @@ def test_cache_reuses_result_within_ttl_and_refreshes_after():
     assert len(calls) == 2
 
 
-def test_cache_does_not_store_incomplete_results():
+def test_cache_keeps_incomplete_results_only_briefly():
     results = iter([None, True])
     calls = []
+    now = [0.0]
 
     def check(repo, user, pat):
         calls.append(repo)
         return next(results)
 
-    cache = PermissionCache(["org/a"], "pat", check=check)
-    assert cache.allowed_repos("alice") == set()  # error -> fail closed
-    assert cache.allowed_repos("alice") == {"org/a"}  # retried, not cached
+    cache = PermissionCache(["org/a"], "pat", check=check, clock=lambda: now[0], incomplete_ttl=60)
+    assert cache.allowed_repos("alice") == set()   # error -> fail closed
+    now[0] = 30
+    assert cache.allowed_repos("alice") == set()   # cached briefly, no new GitHub call
+    assert len(calls) == 1
+    now[0] = 61
+    assert cache.allowed_repos("alice") == {"org/a"}  # re-checked after the short TTL
     assert len(calls) == 2
+
+
+def test_cache_checks_repos_in_parallel():
+    import threading
+    barrier = threading.Barrier(3, timeout=5)
+
+    def check(repo, user, pat):
+        barrier.wait()  # deadlocks (BrokenBarrierError) if checks ran sequentially
+        return True
+
+    cache = PermissionCache(["org/a", "org/b", "org/c"], "pat", check=check)
+    assert cache.allowed_repos("alice") == {"org/a", "org/b", "org/c"}
+
+
+def test_invalidate_during_check_is_not_overwritten_by_stale_result():
+    holder = {}
+
+    def check(repo, user, pat):
+        holder["cache"].invalidate(user)  # a fresh login lands mid-check
+        return True
+
+    calls = []
+    cache = PermissionCache(["org/a"], "pat", check=lambda *a: calls.append(1) or check(*a))
+    holder["cache"] = cache
+    cache.allowed_repos("alice")
+    cache.allowed_repos("alice")
+    assert len(calls) == 2  # stale result was not cached; second call re-checked
 
 
 def test_cache_normalizes_repo_case():

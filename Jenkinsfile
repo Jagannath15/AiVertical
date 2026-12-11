@@ -127,7 +127,7 @@ pipeline {
                         // way, degrade to skipped rather than fail the whole pipeline. The
                         // real exception class/message goes to the console log, not into a
                         // guessed "credential not configured" reason.
-                        echo "AI Review stage did not complete, treating as skipped: ${e.class.simpleName}: ${e.getMessage()}"
+                        echo "AI Review stage did not complete, treating as skipped: ${e.toString()}"
                         sh '''python3 -c "import json; json.dump({'skipped': True, 'reason': 'AI Review stage error - see Jenkins console log'}, open('findings/ai_review.json', 'w'))"'''
                     }
                 }
@@ -156,7 +156,7 @@ pipeline {
                         // Fire-and-forget (design doc): a reindex problem must never
                         // fail the merge-to-main build. Covers an undefined
                         // chatbot-reindex-secret credential and a chatbot that is down.
-                        echo "Chatbot reindex trigger failed, ignoring: ${e.class.simpleName}: ${e.getMessage()}"
+                        echo "Chatbot reindex trigger failed, ignoring: ${e.toString()}"
                     }
                 }
             }

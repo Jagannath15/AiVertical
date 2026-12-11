@@ -139,3 +139,11 @@ def test_js_call_with_callback_is_not_a_definition():
     defs, calls = scan_source("js", src)
     assert _names(defs) == ["outer"]
     assert "sendfile" in [n for _, n in calls]
+
+
+def test_star_lines_are_comments_only_in_block_comment_style():
+    src = "/**\n * helper(x) in a doc comment\n */\nclass A {\n  *items() {\n    yield total\n      *scale(2);\n  }\n}\n"
+    defs, calls = scan_source("js", src)
+    assert _names(defs) == ["items"]
+    names = [n for _, n in calls]
+    assert "scale" in names and "helper" not in names

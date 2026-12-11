@@ -14,6 +14,10 @@ Running log of choices and trade-offs. Most recent first.
 
 **Confirmed working as designed:** per-repo collections and graph stores; reindex is idempotent (43 points and identical graph counts after a second run); the collaborator-permission endpoint returns the expected values; an unconfigured repo gets 403.
 
+**Follow-up code review (same day), fixed:** the Jenkinsfile catch blocks no longer read `e.class` (Jenkins' Groovy sandbox can reject `getClass()`, which would have failed the very builds those catches protect; this also applied to the older AI Review stage). One oversized retrieved chunk no longer drops every chunk after it. Permission checks run in parallel, and a result with failed checks is cached for 60 s (still fail-closed) so a GitHub outage can't multiply into N×15 s per request plus rate-limit exhaustion. `invalidate()` uses a generation counter so a slower in-flight check can't write a stale result over a fresh login. File paths are HTML-escaped in the prompt and `</code_graph>` is neutralised. The chat page shows readable errors for 422/5xx. The cross-language index no longer treats code lines starting with `*` (generator methods) as comments.
+
+**Known limit, accepted at this scale:** all sync endpoints, the streaming generator and reindex jobs share AnyIO's default pool of 40 threads in the one process. About 40 simultaneous slow LLM streams would stall the rest of the service until one finishes. With fewer than 10 users this is far off; if usage grows, move the LLM stream to an async HTTP client and run reindex in its own executor.
+
 **Noted, not changed — public repos:** for a **public** repo, GitHub's collaborator-permission endpoint returns `read` for any GitHub user, so anyone who can log in can ask about it. That's consistent (the code is public anyway), but it means anyone with a GitHub account can spend this deployment's LLM budget on public repos in `REPOS`. See MANUAL_STEPS 5a.
 
 ---
