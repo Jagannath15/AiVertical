@@ -3,6 +3,10 @@
 Steps you must perform by hand (GitHub account access, secrets, branch protection).
 These cannot be scripted because they require human authorization.
 
+> **Doing a first run?** Follow [`FIRST_RUN.md`](FIRST_RUN.md): it is the same
+> steps in one ordered checklist, with `scripts/setup_env.py` writing `.env` and
+> `scripts/preflight.py` checking it. This page has the detail behind each step.
+
 ---
 
 ## Table of Contents
@@ -97,22 +101,20 @@ Both credentials hold the same token value — they're just typed differently fo
 
 ### 3a. Set your repo name
 
-1. Open `jenkins/casc/jenkins.yaml` in your editor.
-2. Find every occurrence of `YOUR_ORG/YOUR_REPO` and replace with your actual `org/repo`, e.g. `acme/backend`.
-3. Save the file.
+The job's repo is the `url(...)` line in `jenkins/casc/jenkins.yaml`
+(currently `https://github.com/Jagannath15/AiVertical.git`). To scan another
+repo, change that line and set `GH_REPO` in `.env` to the same `org/repo`;
+`scripts/preflight.py` fails if the two differ.
 
-### 3b. Create a `.env` file (optional but recommended)
+### 3b. Create the `.env` file
 
-Copy `.env.example` to `.env` and fill in your values:
-
-```
-JENKINS_ADMIN_PASSWORD=choose_a_strong_password
-GITHUB_TOKEN=ghp_xxxx          # your GitHub PAT from Step 1
-GH_REPO=acme/backend
-JENKINS_URL=http://localhost:8080
+```bash
+python3 scripts/setup_env.py     # fills .env from .env.example, generates secrets
+python3 scripts/preflight.py     # checks it before you build
 ```
 
-> `.env` is gitignored — never commit it.
+`setup_env.py` never overwrites a value you've already set, so it is safe to
+re-run. `.env` is gitignored and written with mode 600 — never commit it.
 
 ### 3c. Build and start Jenkins
 
@@ -225,6 +227,8 @@ The app requests only the `read:user` scope. It learns who the user is and nothi
 
 ### 5c. Generate the session and reindex secrets
 
+`scripts/setup_env.py` generates both. To do it by hand instead:
+
 ```bash
 python3 -c "import secrets; print('CHATBOT_SESSION_SECRET=' + secrets.token_urlsafe(48))"
 python3 -c "import secrets; print('CHATBOT_REINDEX_SECRET=' + secrets.token_urlsafe(48))"
@@ -252,15 +256,21 @@ docker compose up -d --build qdrant chatbot
 docker compose logs -f chatbot        # wait for "Uvicorn running on ... :3000"
 ```
 
-The index fills on the next merge to main. To index a repo right away, run this
-inside the container (the internal port 8001 is deliberately not published):
+At startup the chatbot indexes every repo in `REPOS` (retrying while Qdrant
+starts). Watch for `startup index org/repo finished: {...}` in the logs. After
+that, each merge to main reindexes that repo (via Jenkins, 5d). Set
+`CHATBOT_INDEX_ON_START=false` in `.env` to skip the startup pass.
+
+To reindex a repo by hand, run this inside the container (the internal port 8001
+is deliberately not published):
 
 ```bash
 docker compose exec chatbot sh -c \
   'printf "X-Reindex-Secret: %s\n" "$CHATBOT_REINDEX_SECRET" | curl -fsS -X POST -H @- http://localhost:8001/internal/reindex/ORG/REPO'
 ```
 It returns `{"accepted": ...}` straight away. Indexing then runs in the background, and `docker compose logs chatbot` shows `reindex org/repo finished: {...}`.
-The first run downloads the embedding model (~90 MB), so it takes longer.
+The embedding model is baked into the image at build time, so indexing needs no
+internet access beyond cloning from GitHub.
 
 Open `CHATBOT_PUBLIC_URL` and sign in with GitHub.
 
