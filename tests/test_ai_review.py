@@ -12,6 +12,24 @@ from scripts.ai_review import (
 )
 
 
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("url", [
+    "http://host.docker.internal:11434/v1", "http://ollama:11434/v1", "http://192.168.1.20:8000/v1",
+    "http://10.0.0.5/v1", "http://[::1]:8000/v1", "http://gpu-box.local:8000/v1", "http://127.0.0.1:11434/v1",
+])
+def test_is_cloud_endpoint_false_for_local_and_private_hosts(url):
+    assert is_cloud_endpoint(url) is False
+
+
+@_pytest.mark.parametrize("url", [
+    "https://api.openai.com/v1", "https://api.groq.com/openai/v1", "http://8.8.8.8/v1", "", "not a url",
+])
+def test_is_cloud_endpoint_true_for_public_or_unknown(url):
+    assert is_cloud_endpoint(url) is True
+
+
 def test_is_cloud_endpoint_true_for_openai():
     assert is_cloud_endpoint("https://api.openai.com/v1") is True
 

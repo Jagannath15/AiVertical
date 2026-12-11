@@ -8,6 +8,10 @@ services:
     ports:
       - "8080:8080"    # Jenkins UI
       - "50000:50000"  # Jenkins agent inbound port
+    # Same as the chatbot service: lets the AI Review stage reach an LLM on
+    # the host via http://host.docker.internal:<port>/v1 (also on Linux).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # Persistent Jenkins home (jobs, build history, credentials)
       - jenkins_home:/var/jenkins_home
@@ -66,6 +70,17 @@ services:
       - qdrant
     ports:
       - "${CHATBOT_PORT:-3000}:3000"
+    # Lets LLM_BASE_URL=http://host.docker.internal:<port>/v1 reach an LLM
+    # (Ollama/vLLM) running on the host - also on Linux, where Docker doesn't
+    # define that name by default. Harmless on Docker Desktop.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     volumes:
       # Cloned repo source, re-cloned/pulled on each reindex
       - chatbot_repos:/app/repos
@@ -84,6 +99,10 @@ services:
       - CHATBOT_INTERNAL_PORT=8001
       - CHATBOT_CLONE_ROOT=/app/repos
       - CHATBOT_GRAPH_DIR=/app/graphs
+      # Index every repo in REPOS when the container starts (retries while
+      # Qdrant boots), so a fresh install answers questions without a
+      # manual reindex. Set to false to rely only on the merge-to-main trigger.
+      - CHATBOT_INDEX_ON_START=${CHATBOT_INDEX_ON_START:-true}
       # Must exactly match the GitHub OAuth app's registered callback base
       # (callback = CHATBOT_PUBLIC_URL + /oauth/callback). See MANUAL_STEPS.md.
       - CHATBOT_PUBLIC_URL=${CHATBOT_PUBLIC_URL:-http://localhost:3000}

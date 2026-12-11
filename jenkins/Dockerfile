@@ -21,23 +21,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Gitleaks — bump GITLEAKS_VERSION to latest stable at https://github.com/gitleaks/gitleaks/releases
 ARG GITLEAKS_VERSION=8.18.4
+# Architecture-aware downloads (arm64 = Apple Silicon): an x64 binary on an
+# arm64 host fails to execute, and the fail-closed secret gate would then
+# block every PR.
+ARG TARGETARCH
 RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) GL_ARCH=x64 ;; \
+      arm64) GL_ARCH=arm64 ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
     curl -sSfL \
-      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" \
       -o /tmp/gitleaks.tar.gz; \
     tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks; \
     chmod +x /usr/local/bin/gitleaks; \
-    rm /tmp/gitleaks.tar.gz
+    rm /tmp/gitleaks.tar.gz; \
+    gitleaks version
 
 # Trivy — bump TRIVY_VERSION to latest stable at https://github.com/aquasecurity/trivy/releases
 ARG TRIVY_VERSION=0.76.2
 RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) TV_ARCH=64bit ;; \
+      arm64) TV_ARCH=ARM64 ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
     curl -sSfL \
-      "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+      "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TV_ARCH}.tar.gz" \
       -o /tmp/trivy.tar.gz; \
     tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy; \
     chmod +x /usr/local/bin/trivy; \
-    rm /tmp/trivy.tar.gz
+    rm /tmp/trivy.tar.gz; \
+    trivy --version
 
 # Semgrep — pin version for reproducible builds.
 # Check https://pypi.org/project/semgrep/ for latest stable before upgrading.

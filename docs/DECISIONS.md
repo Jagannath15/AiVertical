@@ -4,6 +4,27 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-11 — First-run setup: one guide, a setup script and a preflight check
+
+**Context:** Everything was built and merged, but a first run meant reading MANUAL_STEPS end to end, hand-generating three secrets, and finding mistakes only after a 15-minute image build. Goal: a fresh clone reaches a working platform by following one page, `docs/FIRST_RUN.md`.
+
+**What was added:**
+- `scripts/setup_env.py` writes `.env` from `.env.example`: generates `JENKINS_ADMIN_PASSWORD`, `CHATBOT_SESSION_SECRET` and `CHATBOT_REINDEX_SECRET` with `secrets`, asks for tokens with `getpass`, suggests `GH_REPO` from the git remote, never overwrites a value already set, writes mode 600. Stdlib only, so it runs before anything is installed.
+- `scripts/preflight.py` checks `.env` before `docker compose up`: required values and formats, the JCasC job URL vs `GH_REPO`, both GitHub tokens (scopes, repo access, collaborator-permission lookup), the LLM endpoint, Docker Compose, free ports, `.env` permissions. Prints OK/WARN/FAIL/SKIP, never a secret; `--offline` skips network checks.
+- Chatbot indexes every repo in `REPOS` at startup (`CHATBOT_INDEX_ON_START`, default true) with backoff 5/10/20/40 s while Qdrant starts, so the first run doesn't need the manual reindex command. Re-indexing is idempotent, so doing it at every start is safe; set it to false for very large repos.
+- `/healthz` plus a compose healthcheck on the chatbot.
+
+**Image changes for a reliable first build:**
+- PyTorch is installed from the CPU wheel index before `requirements.txt`, so pip doesn't pull the ~2.5 GB CUDA build on a CPU-only host.
+- The embedding model is downloaded at build time (full id `sentence-transformers/all-MiniLM-L6-v2`) and the container runs with `HF_HUB_OFFLINE=1`: startup needs no Hugging Face access, and the model can't change underneath a running deployment.
+- Gitleaks and Trivy downloads pick the binary by `TARGETARCH` (amd64/arm64, anything else fails the build), so the images also build on Apple Silicon and ARM servers.
+
+**Local-LLM detection widened (supersedes the 2026-11-22 loopback-only rule):** with Ollama on the host, the URL a container must use is `http://host.docker.internal:11434/v1`, which the old rule called "cloud" and refused. `is_cloud_endpoint` now counts as local: loopback, private/link-local IPs, single-label hosts (compose service names like `ollama`), and `.internal`/`.local`/`.localhost`/`.lan`/`.home.arpa`. All of these resolve only inside your own network. An empty or unparseable URL still counts as cloud (refused). Both containers get `host.docker.internal` via `extra_hosts: host-gateway` so this works on Linux too. Preflight fails a `localhost` LLM URL with a pointer to `host.docker.internal`.
+
+**Not verified here:** building the two images. This environment's network policy blocks `updates.jenkins.io`, `deb.debian.org`, `download.pytorch.org` and `huggingface.co`. Both Dockerfiles pass `docker build --check`, the arch selection was run for amd64/arm64/s390x, and the four release URLs were confirmed to resolve.
+
+---
+
 ## 2026-12-11 — Chatbot: fixes from the first run against real services
 
 **Context:** The chatbot was run end to end against real dependencies for the first time: the real `chatbot_server` entrypoint, a real clone of this repo, real Gitleaks 8.18.4, real Qdrant 1.20.2 in Docker, real CodeGraphContext 0.6.13 (index + queries), and the real HTTP flow (login, `/api/me`, `/api/ask`, `/api/ask/stream`, reindex endpoint, second reindex via the pull path). Three things were substituted: the embedding model (Hugging Face was blocked by that environment's network policy, so a deterministic stand-in embedder was used), the OAuth code exchange, and the LLM (a fake that reports what context it received). Unit tests with mocked `cgc` had passed throughout; the real run found two real bugs.
@@ -120,6 +141,8 @@ Two features the v1 designs had deferred, built on request.
 
 ## 2026-11-22 — AI review cloud/local detection: literal loopback only, for now
 
+> **Superseded 2026-12-11** (see "First-run setup" at the top): private and internal hosts now count as local.
+
 **Decision:** `scripts/ai_review.py`'s `is_cloud_endpoint` treats only `localhost`/`127.0.0.1`/`::1` as local; everything else (including a future `host.docker.internal` or docker-compose service like `ollama`) is cloud and refused unless `LLM_ALLOW_CLOUD=true`.
 
 **Reason:** No local LLM setup exists yet. Guessing the real network topology now (sibling compose service name? Windows-host Ollama reached via `host.docker.internal`?) risks either silently breaking local mode later or — worse — misclassifying a real network-reachable endpoint as "local" and sending diff content out unguarded. Erring toward refusing (not leaking) until the actual topology is known.
@@ -209,7 +232,7 @@ Two features the v1 designs had deferred, built on request.
 
 **Migration path:**
 1. Install Ollama locally or on a server: `ollama pull <model>`.
-2. Update `.env`: `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=<model>`, `LLM_API_KEY=ollama`, `LLM_ALLOW_CLOUD=false`.
+2. Update `.env`: `LLM_BASE_URL=http://host.docker.internal:11434/v1` (Ollama on the Docker host; not `localhost`, which inside a container is the container itself), `LLM_MODEL=<model>`, `LLM_API_KEY=ollama`, `LLM_ALLOW_CLOUD=false`.
 3. Restart any services that read the `.env`. No code changes.
 
 ---
