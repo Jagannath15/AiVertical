@@ -13,7 +13,7 @@ import re
 import time
 import urllib.request
 
-from scripts.ai_review import is_cloud_endpoint
+from scripts.ai_review import LLM_USER_AGENT, is_cloud_endpoint
 
 TIMEOUT_SECONDS = 60
 STREAM_TOTAL_SECONDS = 180
@@ -99,7 +99,8 @@ def call_chat_llm(messages: list, base_url: str, model: str, api_key: str, timeo
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "temperature": 0.2}).encode(),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     try:
@@ -160,7 +161,7 @@ def stream_chat_llm(messages: list, base_url: str, model: str, api_key: str,
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "temperature": 0.2, "stream": True}).encode(),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-                 "Accept": "text/event-stream"},
+                 "Accept": "text/event-stream", "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     deadline = time.monotonic() + total_seconds
