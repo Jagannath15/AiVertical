@@ -4,6 +4,16 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-12 — Semgrep also runs `p/security-audit` and `p/python`
+
+**Context:** A test PR with `eval()` on input, `subprocess(..., shell=True)` on input, `pickle.loads` on untrusted bytes and an f-string SQL query got **0** Semgrep findings: `p/ci` has no rules for these. Only the AI review caught them, so the code scan added nothing.
+
+**Decision:** `scan_code.sh` passes `--config=p/ci --config=p/security-audit --config=p/python`. Run on the same file, `p/security-audit` found `eval`, `shell=True` and `pickle`; `p/python` found `shell=True`. Semgrep runs all three in one pass; one line can still be reported by two different rules.
+
+**Trade-off:** More rules mean more advisory noise (security-audit flags patterns that need a human look, not only confirmed bugs). Only `ERROR`-severity results block (`post_comment.py`), so the extra `WARNING`/`INFO` results show in the PR comment without failing the check. All three are still fetched from the registry at runtime (see the 2026-11-22 entry).
+
+---
+
 ## 2026-12-11 — First-run setup: one guide, a setup script and a preflight check
 
 **Context:** Everything was built and merged, but a first run meant reading MANUAL_STEPS end to end, hand-generating three secrets, and finding mistakes only after a 15-minute image build. Goal: a fresh clone reaches a working platform by following one page, `docs/FIRST_RUN.md`.
