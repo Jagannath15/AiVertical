@@ -14,11 +14,11 @@ import time
 from scripts.chatbot_app import Services, Settings, create_internal_app, create_public_app
 from scripts.chatbot_auth import PermissionCache, exchange_code_for_username
 
+# GITHUB_OAUTH_CLIENT_ID/SECRET are optional: the admin page's GitHub App
+# handles sign-in once it exists.
 _REQUIRED = (
     "REPOS",
     "CHATBOT_CLONE_TOKEN",
-    "GITHUB_OAUTH_CLIENT_ID",
-    "GITHUB_OAUTH_CLIENT_SECRET",
     "CHATBOT_PUBLIC_URL",
     "CHATBOT_SESSION_SECRET",
 )
@@ -37,8 +37,8 @@ def load_settings(env=os.environ) -> Settings:
 
     return Settings(
         repos=repos,
-        oauth_client_id=env["GITHUB_OAUTH_CLIENT_ID"],
-        oauth_client_secret=env["GITHUB_OAUTH_CLIENT_SECRET"],
+        oauth_client_id=env.get("GITHUB_OAUTH_CLIENT_ID", "").strip(),
+        oauth_client_secret=env.get("GITHUB_OAUTH_CLIENT_SECRET", "").strip(),
         public_url=env["CHATBOT_PUBLIC_URL"],
         session_secret=env["CHATBOT_SESSION_SECRET"],
         reindex_secret=env.get("CHATBOT_REINDEX_SECRET", ""),
@@ -87,6 +87,23 @@ def build_services(settings: Settings, env=os.environ) -> Services:
     )
 
 
+def build_admin(settings: Settings, env=os.environ):
+    from scripts.chatbot_admin import AdminBackend
+    from scripts.chatbot_store import SettingsStore
+
+    data_dir = env.get("CHATBOT_DATA_DIR", "/app/data")
+    os.makedirs(data_dir, exist_ok=True)
+    store = SettingsStore(os.path.join(data_dir, "settings.db"), settings.session_secret)
+    admin = AdminBackend(store, settings)
+    if admin.setup_code:
+        # Like Jenkins' initial admin password: only someone who can read
+        # this server's logs can start setup.
+        logging.getLogger("chatbot").warning(
+            "Admin setup code: %s  (enter it at %s/admin to create the GitHub App)",
+            admin.setup_code, settings.public_url.rstrip("/"))
+    return admin
+
+
 def index_all_on_start(repos, reindex, attempts: int = 5, first_delay: float = 5.0, sleep=time.sleep) -> dict:
     """Indexes every configured repo once at startup, so a fresh deployment
     answers questions without anyone calling the reindex endpoint by hand.
@@ -131,13 +148,14 @@ def main():
     if not settings.reindex_secret:
         logging.warning("CHATBOT_REINDEX_SECRET is unset - the reindex endpoint will refuse every request")
     services = build_services(settings)
+    admin = build_admin(settings)
     if os.environ.get("CHATBOT_INDEX_ON_START", "true").lower() == "true":
         # Background thread: the web UI is up immediately; questions about a
         # repo get answers once its first index finishes (see the logs).
         threading.Thread(target=index_all_on_start, args=(settings.normalized_repos, services.reindex),
                          name="startup-index", daemon=True).start()
     asyncio.run(_serve(
-        create_public_app(settings, services),
+        create_public_app(settings, services, admin),
         create_internal_app(settings, services),
         int(os.environ.get("CHATBOT_PORT", "3000")),
         int(os.environ.get("CHATBOT_INTERNAL_PORT", "8001")),

@@ -1,0 +1,229 @@
+import json
+import urllib.parse
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from scripts.chatbot_admin import ADMINS_KEY, AdminBackend
+from scripts.chatbot_app import create_public_app
+from scripts.chatbot_store import SettingsStore
+from scripts.github_app import GitHubAppError
+from tests.test_chatbot_app import _services, _settings
+
+CONVERTED = {"id": 42, "slug": "aiv-x", "name": "AiVertical-x", "html_url": "https://github.com/apps/aiv-x",
+             "owner": "alice", "owner_type": "User", "client_id": "Iv1.app", "client_secret": "app-secret",
+             "pem": "-----PEM-----"}
+
+
+class FakeAppClient:
+    """Stands in for GitHubAppClient: repo -> installation, user -> permission."""
+    def __init__(self, app_id, pem, repos=None, permissions=None):
+        self.app_id = app_id
+        self.repos = repos if repos is not None else {"org/a": 1}
+        self.permissions = permissions or {}
+        self.permission_calls = 0
+
+    def installed_repos(self):
+        return dict(self.repos)
+
+    def repo_permission(self, repo_id, username, installation_id):
+        self.permission_calls += 1
+        return self.permissions.get(username, "none")
+
+
+def make(oauth=True, converted=None, client=None, exchange_user="alice"):
+    settings = _settings() if oauth else _settings(oauth_client_id="", oauth_client_secret="")
+    store = SettingsStore(":memory:", settings.session_secret)
+    clients = []
+
+    def factory(app_id, pem):
+        c = client or FakeAppClient(app_id, pem)
+        clients.append(c)
+        return c
+
+    exchange = MagicMock(return_value=exchange_user)
+    convert = MagicMock(return_value=dict(converted or CONVERTED))
+    backend = AdminBackend(store, settings, client_factory=factory, convert=convert, exchange=exchange)
+    http = TestClient(create_public_app(settings, _services(), backend))
+    return http, backend, store, exchange, convert
+
+
+def unlock(http, backend):
+    assert http.post("/admin/api/setup-code", json={"code": backend.setup_code}).status_code == 200
+
+
+def create_app(http, backend):
+    """Runs setup end to end: code, manifest, GitHub's redirect back, sign-in."""
+    unlock(http, backend)
+    m = http.post("/admin/api/github-app/manifest", json={"owner_type": "user", "name": "AiVertical-x"}).json()
+    state = urllib.parse.parse_qs(urllib.parse.urlparse(m["action"]).query)["state"][0]
+    resp = http.get(f"/admin/github-app/created?code=abc&state={state}", follow_redirects=False)
+    assert resp.status_code == 302 and resp.headers["location"] == "/login?next=/admin"
+    return sign_in(http, "/login?next=/admin")
+
+
+def sign_in(http, path="/login"):
+    resp = http.get(path, follow_redirects=False)
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(resp.headers["location"]).query)
+    resp = http.get(f"/oauth/callback?code=c&state={query['state'][0]}", follow_redirects=False)
+    assert resp.status_code == 302
+    return query, resp
+
+
+# --- setup code ---
+
+def test_fresh_install_needs_the_setup_code():
+    http, backend, *_ = make()
+    s = http.get("/admin/api/status").json()
+    assert s["setup_needed"] and not s["setup_unlocked"] and s["app"] is None
+    assert backend.setup_code and len(backend.setup_code) >= 12
+
+
+def test_wrong_setup_code_is_refused_and_manifest_stays_locked():
+    http, backend, *_ = make()
+    assert http.post("/admin/api/setup-code", json={"code": "nope"}).status_code == 403
+    resp = http.post("/admin/api/github-app/manifest", json={"name": "AiVertical-x"})
+    assert resp.status_code == 403
+
+
+def test_setup_code_unlocks_manifest():
+    http, backend, *_ = make()
+    unlock(http, backend)
+    assert http.get("/admin/api/status").json()["setup_unlocked"] is True
+    m = http.post("/admin/api/github-app/manifest", json={"owner_type": "org", "org": "acme", "name": "AiVertical-x"}).json()
+    assert m["action"].startswith("https://github.com/organizations/acme/settings/apps/new?state=")
+    manifest = json.loads(m["manifest"])
+    assert manifest["redirect_url"] == "http://testserver/admin/github-app/created"
+    assert manifest["name"] == "AiVertical-x"
+
+
+@pytest.mark.parametrize("body", [{"name": "bad/name"}, {"name": "x" * 40}, {"owner_type": "org", "org": "../x", "name": "ok"},
+                                  {"owner_type": "team", "name": "ok"}])
+def test_manifest_rejects_bad_input(body):
+    http, backend, *_ = make()
+    unlock(http, backend)
+    assert http.post("/admin/api/github-app/manifest", json=body).status_code == 400
+
+
+# --- GitHub's redirect back ---
+
+def test_created_with_wrong_state_or_without_unlock_stores_nothing():
+    http, backend, store, _, convert = make()
+    unlock(http, backend)
+    http.post("/admin/api/github-app/manifest", json={"name": "AiVertical-x"})
+    resp = http.get("/admin/github-app/created?code=abc&state=forged", follow_redirects=False)
+    assert resp.headers["location"] == "/admin?error=state"
+    convert.assert_not_called()
+
+    other = TestClient(http.app)  # a different browser: never unlocked
+    assert other.get("/admin/github-app/created?code=abc&state=x", follow_redirects=False).headers["location"] \
+        == "/admin?error=state"
+    assert backend.setup_needed()
+
+
+def test_conversion_failure_sends_back_a_fixed_error_key():
+    http, backend, store, _, convert = make()
+    convert.side_effect = GitHubAppError("GitHub said <script>")
+    unlock(http, backend)
+    m = http.post("/admin/api/github-app/manifest", json={"name": "AiVertical-x"}).json()
+    state = urllib.parse.parse_qs(urllib.parse.urlparse(m["action"]).query)["state"][0]
+    resp = http.get(f"/admin/github-app/created?code=abc&state={state}", follow_redirects=False)
+    assert resp.headers["location"] == "/admin?error=conversion"
+    assert backend.setup_needed()
+
+
+def test_full_setup_stores_the_app_signs_in_through_it_and_lands_on_admin():
+    http, backend, store, exchange, convert = make()
+    query, resp = create_app(http, backend)
+    convert.assert_called_once_with("abc")
+    assert query["client_id"] == ["Iv1.app"]                     # sign-in now uses the App
+    exchange.assert_called_with("c", "Iv1.app", "app-secret", "http://testserver/oauth/callback")
+    assert resp.headers["location"] == "/admin"
+    assert store.get(ADMINS_KEY) == ["alice"]                    # first admin claimed
+    s = http.get("/admin/api/status").json()
+    assert s["is_admin"] and not s["setup_needed"]
+    assert s["app"]["install_url"] == "https://github.com/apps/aiv-x/installations/new"
+    assert s["app"]["settings_url"] == "https://github.com/settings/apps/aiv-x"
+    assert "client_secret" not in json.dumps(s) and "PEM" not in json.dumps(s)
+    assert backend.setup_code is None
+    assert http.post("/admin/api/setup-code", json={"code": "anything"}).status_code == 409
+
+
+def test_app_secrets_are_stored_encrypted_and_public_fields_are_not():
+    http, backend, store, *_ = make()
+    create_app(http, backend)
+    rows = dict(store._db.execute("SELECT key, value FROM settings").fetchall())
+    assert "app-secret" not in rows["github_app.secrets"] and "-----PEM-----" not in rows["github_app.secrets"]
+    assert json.loads(rows["github_app"])["slug"] == "aiv-x"
+
+
+# --- sign-in ---
+
+def test_login_without_app_or_oauth_app_explains_instead_of_redirecting():
+    http, *_ = make(oauth=False)
+    resp = http.get("/login", follow_redirects=False)
+    assert resp.status_code == 503 and "/admin" in resp.json()["detail"]
+
+
+def test_login_falls_back_to_env_oauth_app_until_the_app_exists():
+    http, *_ = make()
+    query, _ = sign_in(http)
+    assert query["client_id"] == ["cid"]
+
+
+@pytest.mark.parametrize("nxt,landing", [("/admin", "/admin"), ("https://evil.example", "/"), ("//evil", "/")])
+def test_login_next_is_limited_to_known_pages(nxt, landing):
+    http, *_ = make()
+    _, resp = sign_in(http, "/login?next=" + urllib.parse.quote(nxt, safe=""))
+    assert resp.headers["location"] == landing
+
+
+def test_plain_sign_in_does_not_claim_admin():
+    # Signing in without having unlocked setup must never make you admin.
+    http, backend, store, exchange, _ = make()
+    create_app(http, backend)
+    store.delete(ADMINS_KEY)
+    exchange.return_value = "mallory"
+    sign_in(TestClient(http.app))  # a browser that never entered the setup code
+    assert store.get(ADMINS_KEY) is None
+
+
+# --- who is admin ---
+
+def test_app_owner_and_repo_admins_are_admins_others_are_not():
+    client = FakeAppClient(42, "pem", repos={"org/a": 1, "org/b": 2}, permissions={"bob": "admin", "carol": "write"})
+    http, backend, store, *_ = make(client=client)
+    create_app(http, backend)
+    store.delete(ADMINS_KEY)
+    assert backend.is_admin("alice")       # owns the user-owned App
+    assert backend.is_admin("bob")         # admin on an installed repo
+    assert not backend.is_admin("carol")   # write is not enough
+    assert not backend.is_admin("dave")
+    assert not backend.is_admin("../x")
+
+
+def test_admin_answer_is_cached():
+    client = FakeAppClient(42, "pem", permissions={"bob": "admin"})
+    http, backend, *_ = make(client=client)
+    create_app(http, backend)
+    backend.is_admin("bob")
+    backend.is_admin("bob")
+    assert client.permission_calls == 1
+
+
+def test_non_admin_sees_no_app_details():
+    http, backend, store, exchange, _ = make()
+    create_app(http, backend)
+    stranger = TestClient(http.app)
+    exchange.return_value = "dave"
+    sign_in(stranger)
+    s = stranger.get("/admin/api/status").json()
+    assert s["user"] == "dave" and s["is_admin"] is False and s["app"] is None
+
+
+def test_admin_page_is_served_and_installed_redirect_goes_back():
+    http, *_ = make()
+    assert http.get("/admin").status_code == 200
+    resp = http.get("/admin/github-app/installed?installation_id=1&setup_action=install", follow_redirects=False)
+    assert resp.headers["location"] == "/admin?installed=1"

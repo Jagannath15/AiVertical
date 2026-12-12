@@ -22,12 +22,29 @@ def test_load_settings_parses_and_normalizes():
     assert s.reindex_secret == ""
 
 
-@pytest.mark.parametrize("key", ["REPOS", "CHATBOT_CLONE_TOKEN", "GITHUB_OAUTH_CLIENT_SECRET", "CHATBOT_SESSION_SECRET"])
+@pytest.mark.parametrize("key", ["REPOS", "CHATBOT_CLONE_TOKEN", "CHATBOT_SESSION_SECRET"])
 def test_load_settings_refuses_to_start_without_required(key):
     env = dict(ENV)
     env[key] = ""
     with pytest.raises(SystemExit):
         load_settings(env)
+
+
+def test_load_settings_oauth_app_is_optional():
+    # The admin page's GitHub App takes over sign-in, so a fresh install
+    # starts without the OAuth App variables.
+    env = {k: v for k, v in ENV.items() if not k.startswith("GITHUB_OAUTH_")}
+    s = load_settings(env)
+    assert s.oauth_client_id == "" and s.oauth_client_secret == ""
+
+
+def test_build_admin_logs_a_setup_code_on_a_fresh_install(tmp_path, caplog):
+    from scripts.chatbot_server import build_admin
+    settings = load_settings(ENV)
+    with caplog.at_level("WARNING"):
+        admin = build_admin(settings, env={"CHATBOT_DATA_DIR": str(tmp_path)})
+    assert admin.setup_code and admin.setup_code in caplog.text
+    assert (tmp_path / "settings.db").exists()
 
 
 def test_load_settings_rejects_short_session_secret():
