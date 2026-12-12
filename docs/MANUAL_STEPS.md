@@ -101,7 +101,7 @@ Both credentials hold the same token value — they're just typed differently fo
 
 ### 3a. Set your repo name
 
-The job's repo is the `url(...)` line in `jenkins/casc/jenkins.yaml`
+The job's repo is the `remote(...)` line in `jenkins/casc/jenkins.yaml`
 (currently `https://github.com/Jagannath15/AiVertical.git`). To scan another
 repo, change that line and set `GH_REPO` in `.env` to the same `org/repo`;
 `scripts/preflight.py` fails if the two differ.
@@ -135,8 +135,15 @@ Press **Ctrl-C** to stop following logs. Jenkins keeps running in the background
 1. Open **http://localhost:8080** in your browser.
 2. Log in with username `admin` and the password you set in `JENKINS_ADMIN_PASSWORD`.
 3. You should see the **Jenkins dashboard** — no setup wizard.
-4. Under **Dashboard**, the job `ai-vertical-pr-review` should be listed.
-5. Click the job → **Configure** → verify the repository URL shows your actual `org/repo`.
+4. Under **Dashboard**, the multibranch job `ai-vertical-pr-review` should be listed;
+   inside it, one sub-job per branch.
+5. Click the job → **Configure** → under **Branch Sources**, verify the repository
+   URL shows your actual `org/repo`.
+
+**Upgrading from the single-pipeline job** (before 2026-12-12): Jenkins can't change
+an existing job's type, so delete the old `ai-vertical-pr-review` job (job page →
+**Delete Pipeline**) before applying the new `jenkins.yaml`. Its build history goes
+with it; credentials are not affected.
 
 ### 3e. Apply JCasC changes
 

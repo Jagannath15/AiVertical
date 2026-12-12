@@ -203,7 +203,8 @@ Do these in order. Each one says what you should see.
 
 ### Test 1: Jenkins is alive
 
-- The dashboard shows the job **`ai-vertical-pr-review`**.
+- The dashboard shows **`ai-vertical-pr-review`**, a multibranch job with one
+  sub-job per branch.
 - Within 1–2 minutes it builds `master`. That build ends as "Not built", which is
   normal for a push to main, and runs the **Trigger Chatbot Reindex** stage.
 

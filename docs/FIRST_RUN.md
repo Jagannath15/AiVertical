@@ -36,7 +36,7 @@ step; this page is the checklist. Do the steps in order.
 - Ports **8080**, **50000**, **6333** and **3000** free on the host (3000 is
   `CHATBOT_PORT`, change it in `.env` if needed).
 - **Your repo.** The Jenkins job is set to `https://github.com/Jagannath15/AiVertical.git`
-  in `jenkins/casc/jenkins.yaml`. To scan a different repo, change that `url(...)`
+  in `jenkins/casc/jenkins.yaml`. To scan a different repo, change that `remote(...)`
   line now; step 5 checks that it matches `GH_REPO`.
 
 ## 1. Jenkins' GitHub token (classic PAT, `repo` scope)
@@ -158,10 +158,12 @@ grep '^CHATBOT_REINDEX_SECRET=' .env | cut -d= -f2-
 
 ## 8. Check Jenkins and the chatbot
 
-**Jenkins:** the dashboard lists the job **`ai-vertical-pr-review`**. It polls the
-repo every minute, so no webhook or public URL is needed. Within a minute or two
-of adding the credentials it builds the branches; open a build → Console Output.
-A build on `main` ends with the `Trigger Chatbot Reindex` stage.
+**Jenkins:** the dashboard lists **`ai-vertical-pr-review`**, a multibranch job:
+click it to see one sub-job per branch. It re-scans the repo every minute, so no
+webhook or public URL is needed, and builds each branch once per new commit.
+Within a minute or two of adding the credentials it builds the branches; open a
+branch → a build → Console Output. A build on `main` ends with the
+`Trigger Chatbot Reindex` stage.
 
 **Chatbot:** it indexes every repo in `REPOS` on startup (retrying while Qdrant
 comes up). Watch for it:

@@ -35,40 +35,44 @@ security:
 
 jobs:
   - script: |
-      pipelineJob('ai-vertical-pr-review') {
+      // Multibranch: one sub-job per branch, each built once per new commit.
+      // A single pipelineJob with branches('**') rebuilt the same commit on
+      // every poll and skipped stacked branches (see docs/DECISIONS.md, 2026-12-12).
+      multibranchPipelineJob('ai-vertical-pr-review') {
         description(
           'Scans PRs: secrets (Gitleaks), code (Semgrep), deps (Trivy), linters, AI review. ' +
           'Posts one combined PR comment and sets a GitHub status check.'
         )
-        definition {
-          cpsScm {
-            scm {
-              git {
-                remote {
-                  url('https://github.com/Jagannath15/AiVertical.git')
-                  // Separate credential ID from 'github-token': git SCM checkout
-                  // needs a Username-with-password credential, but the Jenkinsfile's
-                  // withCredentials([string(credentialsId: 'github-token', ...)])
-                  // strictly requires Secret-text (StringCredentials) - same ID,
-                  // two required types, can't both be satisfied at once.
-                  credentials('github-checkout')
-                }
-                // Poll all branches; Jenkinsfile decides whether to act on a PR
-                branches('**')
-              }
-            }
+        branchSources {
+          git {
+            // Fixed id: changing it makes Jenkins treat every branch as new
+            // and rebuild them all.
+            id('ai-vertical-repo')
+            remote('https://github.com/Jagannath15/AiVertical.git')
+            // Separate credential ID from 'github-token': git SCM checkout
+            // needs a Username-with-password credential, but the Jenkinsfile's
+            // withCredentials([string(credentialsId: 'github-token', ...)])
+            // strictly requires Secret-text (StringCredentials) - same ID,
+            // two required types, can't both be satisfied at once.
+            credentialsId('github-checkout')
+          }
+        }
+        factory {
+          workflowBranchProjectFactory {
             scriptPath('Jenkinsfile')
-            // lightweight(true) makes Jenkins fetch just the Jenkinsfile via
-            // GitSCMFileSystem before deciding to build - but that path turns
-            // branches('**') into a literal git refspec "refs/heads/**",
-            // which jgit rejects (IllegalArgumentException: Invalid refspec).
-            // ** is only valid for Jenkins' own branch-name matching, not for
-            // an actual refspec. Full checkout sidesteps that lookup entirely.
-            lightweight(false)
           }
         }
         triggers {
-          // Poll every minute. Switch to githubPush() when a public Jenkins URL exists.
-          scm('H/1 * * * *')
+          // Re-scan branches every minute. Switch to webhooks when a public
+          // Jenkins URL exists.
+          periodicFolderTrigger {
+            interval('1m')
+          }
+        }
+        orphanedItemStrategy {
+          // Drop a branch's sub-job once the branch is deleted on GitHub.
+          discardOldItems {
+            numToKeep(0)
+          }
         }
       }
