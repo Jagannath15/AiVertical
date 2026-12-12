@@ -272,12 +272,17 @@ async function copyText(text, btn) {
 
 /* ---------- safe Markdown -> DOM ---------- */
 const SAFE_URL = /^https?:\/\//i;
-const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|\*([^*\s][^*\n]*?)\*|(?<![\w])_([^_\s][^_\n]*?)_(?![\w])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+// Groups: 1-2 inline code, 3 **bold** (may contain single *), 4 __bold__,
+// 5 *italic* (not part of **), 6 _italic_ (not inside words), 7-8 [text](url).
+const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*((?:[^*\n]|\*(?!\*))+?)\*\*|__([^_\n]+?)__|(?<!\*)\*(?!\*)([^*\s](?:[^*\n]*?[^*\s])?)\*(?!\*)|(?<![\w])_([^_\s][^_\n]*?)_(?![\w])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
 function renderInline(text, parent) {
+  // A fresh regex per call: renderInline recurses (bold/italic/link text),
+  // and a shared global regex's lastIndex would be reset by the inner call,
+  // looping the outer one forever.
+  const re = new RegExp(INLINE.source, "g");
   let last = 0, m;
-  INLINE.lastIndex = 0;
-  while ((m = INLINE.exec(text))) {
+  while ((m = re.exec(text))) {
     if (m.index > last) parent.append(text.slice(last, m.index));
     if (m[1]) parent.append(el("code", null, m[2].replace(/^ (.*) $/, "$1")));
     else if (m[3] || m[4]) { const b = el("strong"); renderInline(m[3] || m[4], b); parent.append(b); }
@@ -288,7 +293,7 @@ function renderInline(text, parent) {
         renderInline(m[7], a); parent.append(a);
       } else parent.append(m[7]);
     }
-    last = INLINE.lastIndex;
+    last = re.lastIndex;
   }
   if (last < text.length) parent.append(text.slice(last));
 }
@@ -558,9 +563,11 @@ async function ask(question, repo, mode) {
     else { bot.status = "error"; bot.text = bot.text || "**Network error.** Check your connection and try again."; }
   } finally {
     if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = null; }
-    // Re-create the meta line so a late "call graph" flag shows up.
+    // Rebuild the whole row (meta line, final card, actions). Keep the old
+    // node first: botRow() points bot.row at the new one.
+    const old = bot.row;
     const fresh = botRow(bot);
-    bot.row && bot.row.replaceWith(fresh);
+    if (old && old.isConnected) old.replaceWith(fresh); else $("log").append(fresh);
     state.abort = null;
     setBusy(false);
     saveHistory();
