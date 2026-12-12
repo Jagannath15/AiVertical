@@ -115,8 +115,6 @@ def check_settings(v: dict, report: Report, jcasc_text: str = None) -> None:
 
     required = {
         "CHATBOT_CLONE_TOKEN": "fine-grained read-only PAT (FIRST_RUN step 2)",
-        "GITHUB_OAUTH_CLIENT_ID": "GitHub OAuth App client ID (FIRST_RUN step 3)",
-        "GITHUB_OAUTH_CLIENT_SECRET": "GitHub OAuth App client secret (FIRST_RUN step 3)",
         "CHATBOT_REINDEX_SECRET": "run python3 scripts/setup_env.py to generate it",
     }
     for key, how in required.items():
@@ -124,6 +122,17 @@ def check_settings(v: dict, report: Report, jcasc_text: str = None) -> None:
             report.add(OK, f"{key} set")
         else:
             report.add(FAIL, f"{key} is not set", how)
+
+    # Sign-in: the admin page's GitHub App, or (older installs) an OAuth App.
+    oauth_id, oauth_secret = val("GITHUB_OAUTH_CLIENT_ID"), val("GITHUB_OAUTH_CLIENT_SECRET")
+    if oauth_id and oauth_secret:
+        report.add(OK, "OAuth App set for sign-in (the admin page's GitHub App replaces it once created)")
+    elif oauth_id or oauth_secret:
+        report.add(FAIL, "Only one of GITHUB_OAUTH_CLIENT_ID / GITHUB_OAUTH_CLIENT_SECRET is set",
+                   "Set both, or leave both blank and create the GitHub App at /admin after starting.")
+    else:
+        report.add(OK, "Sign-in will use the admin page's GitHub App",
+                   "After starting, open /admin with the setup code from: docker compose logs chatbot")
 
     session = val("CHATBOT_SESSION_SECRET")
     if len(session) < 32:

@@ -86,6 +86,9 @@ services:
       - chatbot_repos:/app/repos
       # CodeGraphContext's per-repo embedded graph DB files
       - chatbot_graphs:/app/graphs
+      # Admin page settings (GitHub App; its secrets encrypted with
+      # CHATBOT_SESSION_SECRET). Keep it: losing it means re-creating the App.
+      - chatbot_data:/app/data
     environment:
       - QDRANT_HOST=${QDRANT_HOST:-qdrant}
       - QDRANT_PORT=${QDRANT_PORT:-6333}
@@ -99,12 +102,15 @@ services:
       - CHATBOT_INTERNAL_PORT=8001
       - CHATBOT_CLONE_ROOT=/app/repos
       - CHATBOT_GRAPH_DIR=/app/graphs
+      - CHATBOT_DATA_DIR=/app/data
       # Index every repo in REPOS when the container starts (retries while
       # Qdrant boots), so a fresh install answers questions without a
       # manual reindex. Set to false to rely only on the merge-to-main trigger.
       - CHATBOT_INDEX_ON_START=${CHATBOT_INDEX_ON_START:-true}
-      # Must exactly match the GitHub OAuth app's registered callback base
-      # (callback = CHATBOT_PUBLIC_URL + /oauth/callback). See MANUAL_STEPS.md.
+      # The address people open the chatbot at. The admin page registers the
+      # GitHub App's URLs from it (sign-in callback = this + /oauth/callback),
+      # so set it before creating the App. Optional OAuth App below: only
+      # for installs from before the admin page.
       - CHATBOT_PUBLIC_URL=${CHATBOT_PUBLIC_URL:-http://localhost:3000}
       - GITHUB_OAUTH_CLIENT_ID=${GITHUB_OAUTH_CLIENT_ID:-}
       - GITHUB_OAUTH_CLIENT_SECRET=${GITHUB_OAUTH_CLIENT_SECRET:-}
@@ -120,3 +126,4 @@ volumes:
   qdrant_data:
   chatbot_repos:
   chatbot_graphs:
+  chatbot_data:

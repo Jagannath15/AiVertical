@@ -4,6 +4,21 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-12 — Admin page, part 1: a GitHub App created from the browser
+
+**Context:** First-run setup took three hand-made GitHub credentials (a Jenkins PAT, a read-only chatbot PAT, an OAuth App) pasted into `.env` and into Jenkins' credential screens. It's slow, easy to get wrong (the same token ended up in every slot; credentials went into the wrong Jenkins), and long-lived tokens are the riskiest thing to hand out. The goal is an admin page where someone signs in, picks repositories, and the platform configures itself. Jenkins stays.
+
+**Decision (this part):**
+- `/admin` creates **one GitHub App** with GitHub's [manifest flow](https://docs.github.com/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). GitHub hands its id, client secret and private key straight back to the chatbot, so nobody copies a secret. Permissions are exactly what the platform uses: Contents read, Pull requests write, Commit statuses write, Metadata read. There's no webhook, because GitHub rejects unreachable URLs such as localhost, and Jenkins already scans every minute.
+- **Sign-in uses the App** once it exists. The `.env` OAuth App becomes optional and is used only until then.
+- **Who is admin:** whoever created the App (a user-owned App's owner, or the person who finished setup and signed in), plus anyone with **admin** rights on a repository the App is installed on. Write access isn't enough. Answers are cached for 5 minutes.
+- **Before the App exists**, a one-time setup code printed in the chatbot's log unlocks the page, like Jenkins' initial admin password. Without it, the first stranger to reach a fresh team server could create the App and own the setup. The code changes on every restart and is useless once the App exists.
+- App settings live in SQLite on a new `chatbot_data` volume. The client secret and private key are Fernet-encrypted with a key derived (HKDF) from `CHATBOT_SESSION_SECRET`, so a copy of the volume alone doesn't leak them.
+
+**Trade-offs:** Changing `CHATBOT_SESSION_SECRET` makes the stored App secrets unreadable: the page then asks to create the App again. Deleting the `chatbot_data` volume has the same effect. The redirect after sign-in is limited to `/` and `/admin`, to rule out open redirects. Next parts: repository selection with automatic Jenkins setup (App credentials, one multibranch job per repo), the chatbot cloning with App tokens instead of `CHATBOT_CLONE_TOKEN`, and an AI-model settings form.
+
+---
+
 ## 2026-12-11 — First-run setup: one guide, a setup script and a preflight check
 
 **Context:** Everything was built and merged, but a first run meant reading MANUAL_STEPS end to end, hand-generating three secrets, and finding mistakes only after a 15-minute image build. Goal: a fresh clone reaches a working platform by following one page, `docs/FIRST_RUN.md`.

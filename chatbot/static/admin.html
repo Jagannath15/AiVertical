@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin · Code Chatbot</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --fg: #1b1f24; --muted: #646d78; --line: #dde1e6;
+    --accent: #2f6fde; --accent-fg: #ffffff; --accent-soft: #e8f0fd;
+    --ok-bg: #e7f6ec; --ok-fg: #1a6b35; --warn-bg: #fff6e5; --warn-fg: #7a4b00; --err-bg: #fdecec; --err-fg: #9b1c1c;
+    --code-bg: #f1f3f6; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1117; --panel: #161b22; --fg: #e6edf3; --muted: #8d96a0; --line: #2b323b;
+      --accent: #4c8dff; --accent-fg: #0d1117; --accent-soft: #1a2a44;
+      --ok-bg: #12301d; --ok-fg: #7ee2a0; --warn-bg: #3a2a0c; --warn-fg: #f5c46b; --err-bg: #3b1416; --err-fg: #ff9b9b;
+      --code-bg: #222a33; --shadow: none; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d1117; --panel: #161b22; --fg: #e6edf3; --muted: #8d96a0; --line: #2b323b;
+    --accent: #4c8dff; --accent-fg: #0d1117; --accent-soft: #1a2a44;
+    --ok-bg: #12301d; --ok-fg: #7ee2a0; --warn-bg: #3a2a0c; --warn-fg: #f5c46b; --err-bg: #3b1416; --err-fg: #ff9b9b;
+    --code-bg: #222a33; --shadow: none; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); }
+  button, input { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  a { color: var(--accent); }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; margin-right: auto; }
+  .brand .logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-size: 15px; }
+  .brand small { color: var(--muted); font-weight: 500; }
+  .user { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+  .user img { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
+  .card h2 { font-size: 17px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .card p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .step { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: inline-grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; }
+  .step.done { background: var(--ok-bg); color: var(--ok-fg); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 10px; padding: 9px 16px; background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; cursor: pointer; }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .btn.dark { background: #1f2328; color: #fff; }
+  .btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+  .field label { font-size: 13px; font-weight: 600; }
+  .field small { color: var(--muted); font-size: 12px; }
+  input[type=text] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); width: 100%; max-width: 380px; }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .radios { display: flex; gap: 16px; flex-wrap: wrap; }
+  .radios label { font-weight: 500; display: flex; gap: 6px; align-items: center; }
+  code, .cmd { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
+  .cmd { display: block; padding: 8px 10px; margin: 6px 0 12px; overflow-x: auto; white-space: pre; }
+  .perms { margin: 0 0 14px; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .perms li { font-size: 14px; }
+  .perms b { display: inline-block; min-width: 130px; }
+  .banner { border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
+  .banner.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .banner.err { background: var(--err-bg); color: var(--err-fg); }
+  .banner.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 14px; font-size: 14px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .inline-error { color: var(--err-fg); font-size: 13px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">&lt;/&gt;</span><span>Code Chatbot <small>· Admin</small></span></div>
+  <a href="/" class="muted">← Back to chat</a>
+  <div class="user" id="user" hidden><img id="avatar" alt=""><span id="username"></span></div>
+</header>
+
+<main>
+  <h1>Platform setup</h1>
+  <p class="lead">Connect GitHub once here. The PR reviews in Jenkins and this chatbot use it, so nobody copies tokens by hand.</p>
+
+  <div id="banner" class="banner" hidden></div>
+  <p id="loading" class="muted">Loading…</p>
+
+  <!-- 1. Unlock with the setup code (fresh install, no GitHub App yet) -->
+  <section class="card" id="unlock" hidden>
+    <h2><span class="step">1</span> Enter the setup code</h2>
+    <p>This server isn't connected to GitHub yet. To prove you run it, enter the one-time code from the chatbot's log. Run this on the server:</p>
+    <code class="cmd">docker compose logs chatbot | grep "Admin setup code"</code>
+    <form id="unlock-form" class="actions">
+      <input type="text" id="setup-code" autocomplete="off" spellcheck="false" placeholder="Setup code" aria-label="Setup code" required>
+      <button class="btn" type="submit">Continue</button>
+    </form>
+    <div class="inline-error" id="unlock-error" hidden></div>
+    <p class="muted" style="margin-top:12px;font-size:13px">On Windows PowerShell: <code>docker compose logs chatbot | Select-String "Admin setup code"</code>. A new code is printed each time the chatbot restarts.</p>
+  </section>
+
+  <!-- 2. Create the GitHub App -->
+  <section class="card" id="create" hidden>
+    <h2><span class="step">2</span> Create the GitHub App</h2>
+    <p>GitHub will show you the App's settings to confirm. Click <b>Create GitHub App</b> there, and you'll come straight back here.</p>
+    <form id="create-form">
+      <div class="field">
+        <label>Create it under</label>
+        <div class="radios">
+          <label><input type="radio" name="owner" value="user" checked> My GitHub account</label>
+          <label><input type="radio" name="owner" value="org"> An organization</label>
+        </div>
+      </div>
+      <div class="field" id="org-field" hidden>
+        <label for="org">Organization</label>
+        <input type="text" id="org" autocomplete="off" spellcheck="false" placeholder="my-org">
+        <small>You need to be an owner of the organization.</small>
+      </div>
+      <div class="field">
+        <label for="app-name">App name</label>
+        <input type="text" id="app-name" maxlength="34" autocomplete="off" spellcheck="false">
+        <small>Must be unique on GitHub. Shown on PR comments and the sign-in page.</small>
+      </div>
+      <p style="margin-bottom:6px"><b>It asks GitHub for only these permissions:</b></p>
+      <ul class="perms">
+        <li><b>Contents: read</b> clone the code to scan and index it</li>
+        <li><b>Pull requests: write</b> post the review comment</li>
+        <li><b>Commit statuses: write</b> set the <code>jenkins/pr-check</code> pass/fail</li>
+        <li><b>Metadata: read</b> check who may see which repository</li>
+      </ul>
+      <button class="btn dark" type="submit" id="create-btn">Create on GitHub →</button>
+      <div class="inline-error" id="create-error" hidden></div>
+    </form>
+  </section>
+
+  <!-- Sign in (App exists, not signed in) -->
+  <section class="card" id="signin" hidden>
+    <h2>Sign in</h2>
+    <p>Sign in with GitHub to manage this platform.</p>
+    <a class="btn dark" href="/login?next=/admin">Sign in with GitHub</a>
+  </section>
+
+  <!-- Signed in but not an admin -->
+  <section class="card" id="not-admin" hidden>
+    <h2>Admins only</h2>
+    <p>You're signed in as <b id="na-user"></b>. Only people with <b>admin</b> rights on a repository the GitHub App is installed on, and whoever created the App, can manage this platform.</p>
+    <a class="btn ghost" href="/">Back to chat</a>
+  </section>
+
+  <!-- Admin view -->
+  <section class="card" id="app-card" hidden>
+    <h2><span class="step done">✓</span> GitHub App connected</h2>
+    <dl class="kv">
+      <dt>App</dt><dd><a id="app-link" target="_blank" rel="noopener noreferrer"></a></dd>
+      <dt>Owner</dt><dd id="app-owner"></dd>
+      <dt>Sign-in</dt><dd>Uses this App</dd>
+    </dl>
+    <div class="actions">
+      <a class="btn ghost" id="app-settings" target="_blank" rel="noopener noreferrer">App settings on GitHub ↗</a>
+    </div>
+  </section>
+
+  <section class="card" id="repos-card" hidden>
+    <h2><span class="step">3</span> Choose repositories</h2>
+    <p>Install the App on the repositories you want reviewed and searchable. You can change the selection on GitHub any time.</p>
+    <div class="actions">
+      <a class="btn" id="install-link">Install on repositories →</a>
+    </div>
+    <p class="muted" style="margin-top:12px;font-size:13px">Next: turning PR review and the chatbot on per repository, and setting up Jenkins from here.</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// Same theme preference as the chat page.
+try {
+  const t = JSON.parse(localStorage.getItem("codechat.theme") || '"auto"');
+  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+} catch (_) {}
+
+const ERRORS = {
+  state: "That GitHub confirmation didn't match this browser session. Please try creating the App again.",
+  setup: "Setup is locked. Enter the setup code again, then create the App.",
+  conversion: "GitHub didn't hand over the new App's keys (the confirmation code may have expired). If the App now exists on GitHub, delete it there, then create it again here.",
+};
+
+function banner(kind, text) {
+  const b = $("banner");
+  b.className = "banner " + kind;
+  b.textContent = text;
+  b.hidden = false;
+}
+
+function showError(id, text) { const e = $(id); e.textContent = text; e.hidden = !text; }
+
+async function postJSON(url, body) {
+  const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let data = {};
+  try { data = await resp.json(); } catch (_) {}
+  if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + resp.status + ")");
+  return data;
+}
+
+function show(ids) {
+  for (const id of ["unlock", "create", "signin", "not-admin", "app-card", "repos-card"]) $(id).hidden = !ids.includes(id);
+}
+
+function defaultAppName() {
+  const rand = Math.random().toString(36).slice(2, 7);
+  return "AiVertical-" + rand;
+}
+
+async function load() {
+  const params = new URLSearchParams(location.search);
+  if (params.get("error") && ERRORS[params.get("error")]) banner("err", ERRORS[params.get("error")]);
+  else if (params.get("installed")) banner("ok", "App installed. GitHub saved your repository selection.");
+  if (params.toString()) history.replaceState(null, "", "/admin");
+
+  const resp = await fetch("/admin/api/status");
+  const s = await resp.json();
+  $("loading").hidden = true;
+
+  if (s.user) {
+    $("user").hidden = false;
+    $("username").textContent = s.user;
+    $("avatar").src = "https://github.com/" + encodeURIComponent(s.user) + ".png?size=64";
+  }
+
+  if (s.setup_needed) {
+    show(s.setup_unlocked ? ["create"] : ["unlock"]);
+    if (!$("app-name").value) $("app-name").value = defaultAppName();
+    return;
+  }
+  if (!s.user) return show(["signin"]);
+  if (!s.is_admin) { $("na-user").textContent = s.user; return show(["not-admin"]); }
+
+  const app = s.app;
+  $("app-link").textContent = app.name;
+  $("app-link").href = app.html_url;
+  $("app-owner").textContent = app.owner + (app.owner_type === "Organization" ? " (organization)" : "");
+  $("app-settings").href = app.settings_url;
+  $("install-link").href = app.install_url;
+  show(["app-card", "repos-card"]);
+}
+
+$("unlock-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showError("unlock-error", "");
+  try {
+    await postJSON("/admin/api/setup-code", { code: $("setup-code").value });
+    show(["create"]);
+    if (!$("app-name").value) $("app-name").value = defaultAppName();
+  } catch (err) {
+    showError("unlock-error", err.message === "wrong setup code" ? "That code isn't right. Copy it again from the log (it changes on every restart)." : err.message);
+  }
+});
+
+for (const r of document.querySelectorAll('input[name="owner"]')) {
+  r.addEventListener("change", () => { $("org-field").hidden = r.value !== "org" || !r.checked; });
+}
+
+$("create-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showError("create-error", "");
+  const owner = document.querySelector('input[name="owner"]:checked').value;
+  $("create-btn").disabled = true;
+  try {
+    const m = await postJSON("/admin/api/github-app/manifest", { owner_type: owner, org: $("org").value, name: $("app-name").value.trim() });
+    // GitHub's manifest flow needs a real form POST to github.com.
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = m.action;
+    const input = document.createElement("input");
+    input.type = "hidden"; input.name = "manifest"; input.value = m.manifest;
+    form.append(input);
+    document.body.append(form);
+    form.submit();
+  } catch (err) {
+    $("create-btn").disabled = false;
+    showError("create-error", err.message);
+  }
+});
+
+load().catch(() => { $("loading").textContent = "Couldn't load the admin status. Is the chatbot running?"; });
+</script>
+</body>
+</html>

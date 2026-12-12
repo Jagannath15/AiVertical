@@ -41,8 +41,8 @@ PROMPTS = {
     "GITHUB_TOKEN": ("Jenkins' GitHub PAT (classic, `repo` scope) - only used by "
                      "scripts/preflight.py to check it; Jenkins itself stores it as a credential", True, False),
     "CHATBOT_CLONE_TOKEN": ("Chatbot's read-only fine-grained PAT (Contents: read on the REPOS above)", True, True),
-    "GITHUB_OAUTH_CLIENT_ID": ("GitHub OAuth App client ID", False, True),
-    "GITHUB_OAUTH_CLIENT_SECRET": ("GitHub OAuth App client secret", True, True),
+    "GITHUB_OAUTH_CLIENT_ID": ("GitHub OAuth App client ID (blank: use the admin page's GitHub App)", False, False),
+    "GITHUB_OAUTH_CLIENT_SECRET": ("GitHub OAuth App client secret (blank: use the admin page's GitHub App)", True, False),
     "CHATBOT_PUBLIC_URL": ("URL people open the chatbot at", False, True),
     "LLM_BASE_URL": ("OpenAI-compatible LLM base URL", False, False),
     "LLM_MODEL": ("LLM model name", False, False),

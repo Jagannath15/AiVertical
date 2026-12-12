@@ -56,13 +56,21 @@ def test_good_settings_have_no_failures():
 
 @pytest.mark.parametrize("key,value", [
     ("JENKINS_ADMIN_PASSWORD", ""), ("GH_REPO", "YOUR_ORG/YOUR_REPO"), ("REPOS", "acme/app,bad"),
-    ("CHATBOT_CLONE_TOKEN", ""), ("GITHUB_OAUTH_CLIENT_SECRET", ""), ("CHATBOT_SESSION_SECRET", "short"),
+    ("CHATBOT_CLONE_TOKEN", ""), ("GITHUB_OAUTH_CLIENT_SECRET", ""), ("GITHUB_OAUTH_CLIENT_ID", ""),
+    ("CHATBOT_SESSION_SECRET", "short"),
     ("CHATBOT_REINDEX_SECRET", ""), ("CHATBOT_PUBLIC_URL", "localhost:3000"),
 ])
 def test_each_bad_setting_fails(key, value):
     r = Report()
     check_settings(dict(GOOD, **{key: value}), r, JCASC)
     assert FAIL in statuses(r)
+
+
+def test_oauth_app_may_be_left_blank_for_the_admin_page():
+    r = Report()
+    check_settings(dict(GOOD, GITHUB_OAUTH_CLIENT_ID="", GITHUB_OAUTH_CLIENT_SECRET=""), r, JCASC)
+    assert FAIL not in statuses(r)
+    assert statuses(r, "admin page's GitHub App") == [OK]
 
 
 def test_jcasc_repo_mismatch_fails():

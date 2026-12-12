@@ -34,15 +34,20 @@ log = logging.getLogger("chatbot")
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot", "static")
 SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
 SEARCH_LIMIT = 8
+# Where /login may send people back to afterwards. A fixed list, so the
+# parameter can't be used to redirect to another site.
+LOGIN_NEXT_PATHS = ("/", "/admin")
 
 
 @dataclass
 class Settings:
     repos: list
-    oauth_client_id: str
-    oauth_client_secret: str
     public_url: str
     session_secret: str
+    # The OAuth App from .env. Optional: once the admin page has created the
+    # GitHub App, sign-in uses that App instead.
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
     reindex_secret: str = ""
     llm_config: dict = field(default_factory=dict)
 
@@ -81,7 +86,10 @@ def _current_user(request: Request) -> str:
     return user
 
 
-def create_public_app(settings: Settings, services: Services) -> FastAPI:
+def create_public_app(settings: Settings, services: Services, admin=None) -> FastAPI:
+    """`admin` (scripts.chatbot_admin.AdminBackend) adds the admin page and
+    lets sign-in use the GitHub App. Without it, sign-in uses the .env
+    OAuth App only."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
         SessionMiddleware,
@@ -109,25 +117,38 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
     @app.get("/login")
-    def login(request: Request):
+    def login(request: Request, next: str = "/"):
+        if admin is not None:
+            client = admin.login_client()
+            client_id = client[0] if client else ""
+        else:
+            client_id = settings.oauth_client_id
+        if not client_id:
+            raise HTTPException(status_code=503,
+                                detail="Sign-in isn't set up yet: an admin needs to create the GitHub App at /admin")
         state = secrets.token_urlsafe(32)
         request.session["oauth_state"] = state
-        return RedirectResponse(authorize_url(settings.oauth_client_id, settings.redirect_uri, state), status_code=302)
+        request.session["login_next"] = next if next in LOGIN_NEXT_PATHS else "/"
+        return RedirectResponse(authorize_url(client_id, settings.redirect_uri, state), status_code=302)
 
     @app.get("/oauth/callback")
     def oauth_callback(request: Request, code: str = "", state: str = ""):
         expected = request.session.pop("oauth_state", None)
         if not expected or not state or not hmac.compare_digest(expected, state) or not code:
             raise HTTPException(status_code=400, detail="invalid OAuth state")
-        username = services.exchange_code(code)
+        username = admin.exchange_code(code) if admin is not None else services.exchange_code(code)
         if not username:
             raise HTTPException(status_code=401, detail="GitHub login failed")
+        next_path = request.session.get("login_next", "/")
+        setup_unlocked = bool(request.session.get("setup_ok"))
         request.session.clear()
         request.session["user"] = username
         # A fresh login always re-checks access instead of trusting an
         # older cache entry.
         services.invalidate_permissions(username)
-        return RedirectResponse("/", status_code=302)
+        if admin is not None:
+            admin.on_login(username, setup_unlocked)
+        return RedirectResponse(next_path if next_path in LOGIN_NEXT_PATHS else "/", status_code=302)
 
     @app.post("/logout")
     def logout(request: Request):
@@ -194,6 +215,10 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
 
         return StreamingResponse(ndjson(), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    if admin is not None:
+        from scripts.chatbot_admin import register_admin_routes
+        register_admin_routes(app, settings, admin, STATIC_DIR)
 
     return app
 

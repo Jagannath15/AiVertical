@@ -119,6 +119,15 @@ Same page, then **Fine-grained tokens** → Generate new token.
 
 ### Step 3: GitHub OAuth App (chatbot login)
 
+> **Easier: skip this step and use the admin page.** Leave the two
+> `GITHUB_OAUTH_*` values blank. After Step 6, open `http://localhost:3000/admin`,
+> get the setup code with
+> `docker compose logs chatbot | grep "Admin setup code"`, and click
+> **Create on GitHub**. That creates a GitHub App with least-privilege
+> permissions, and sign-in uses it. Nobody copies a client secret.
+> Who can open the admin page afterwards: whoever created the App, and anyone
+> with admin rights on a repository it is installed on.
+
 GitHub → Settings → Developer settings → **OAuth Apps** → New OAuth App.
 
 - Homepage URL: `http://localhost:3000`
