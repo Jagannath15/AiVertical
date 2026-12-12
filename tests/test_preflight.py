@@ -71,6 +71,16 @@ def test_jcasc_repo_mismatch_fails():
     assert statuses(r, "different repo") == [FAIL]
 
 
+@pytest.mark.parametrize("jcasc,expected", [
+    ("remote('https://github.com/acme/app.git')", []),          # multibranch git source, match
+    ("remote('https://github.com/other/repo.git')", [FAIL]),    # multibranch git source, mismatch
+])
+def test_jcasc_multibranch_remote_line_is_checked(jcasc, expected):
+    r = Report()
+    check_settings(GOOD, r, jcasc)
+    assert statuses(r, "different repo") == expected
+
+
 def test_public_url_port_mismatch_warns():
     r = Report()
     check_settings(dict(GOOD, CHATBOT_PUBLIC_URL="http://localhost:8000"), r, JCASC)

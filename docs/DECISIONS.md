@@ -4,6 +4,18 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-12 — Jenkins job is a multibranch pipeline, re-scanned every minute
+
+**Context:** On a first run, two bugs in the single `pipelineJob` with `branches('**')` and `scm('H/1 * * * *')`:
+1. **It polled hourly, not every minute.** In the script console, the live `H/1 * * * *` trigger matched exactly one minute per hour (minute 21 for this job name): Jenkins reads `H/1` as one hashed minute. PRs waited up to an hour.
+2. **It rebuilt the same commit forever.** The git plugin's polling treats any branch head it hasn't recorded as built as a change. Its build chooser, though, skips heads already contained in a built commit's history (here `master` and a stacked PR branch were ancestors of the demo PR). So each poll said "changes found", and each build fell back to rebuilding the last commit. That posted a duplicate PR comment and made a fresh LLM call per poll. Switching to every-minute polling turned this into a build per minute (6 duplicate comments before the job was disabled); with `H/1` it was one per hour. The same mechanism meant a stacked PR (#7) never got a build of its own.
+
+**Decision:** `multibranchPipelineJob` with a `git` branch source and `periodicFolderTrigger { interval('1m') }`. Jenkins keeps one sub-job per branch, builds each once per new commit, and is set to drop a branch's sub-job when the branch is deleted (`discardOldItems`, not yet exercised). Verified on the live instance: 6 branches got one build each, none rebuilt over the next 4 minutes, and PR #7 got its own build and comment. The branch source fetches all heads (`+refs/heads/*`), so the Jenkinsfile's merge-base step still finds `origin/master`. No new plugins: `workflow-aggregator` and `git` provide it.
+
+**Trade-offs:** Existing installs must delete the old job before applying the new `jenkins.yaml` (MANUAL_STEPS §3e); Jenkins can't change an item's type. The first scan builds every branch once, so each open PR gets one more comment. The repo URL line is now `remote(...)`; `preflight.py` accepts both forms.
+
+---
+
 ## 2026-12-11 — First-run setup: one guide, a setup script and a preflight check
 
 **Context:** Everything was built and merged, but a first run meant reading MANUAL_STEPS end to end, hand-generating three secrets, and finding mistakes only after a 15-minute image build. Goal: a fresh clone reaches a working platform by following one page, `docs/FIRST_RUN.md`.
@@ -201,7 +213,7 @@ Two features the v1 designs had deferred, built on request.
 
 ## 2026-11-22 — Pipeline trigger: SCM polling
 
-**Decision:** Jenkins uses SCM polling (`H/1 * * * *`) instead of GitHub webhooks.
+**Decision:** Jenkins uses SCM polling (`H/1 * * * *`) instead of GitHub webhooks. *(Superseded 2026-12-12: a multibranch job re-scanning every minute; see that entry.)*
 
 **Reason:** Jenkins is running locally on a developer machine; no public URL is available to receive GitHub webhook POST requests. Alternatives considered:
 
