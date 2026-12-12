@@ -5,80 +5,635 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code Chatbot</title>
 <style>
-  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --bg:#fbfbfd; --accent:#0a66c2; }
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --fg: #1b1f24; --muted: #646d78; --line: #dde1e6;
+    --accent: #2f6fde; --accent-fg: #ffffff; --accent-soft: #e8f0fd;
+    --you: #2f6fde; --you-fg: #ffffff; --code-bg: #f1f3f6; --pre-bg: #0f1720; --pre-fg: #e6edf3;
+    --warn-bg: #fff6e5; --warn-fg: #7a4b00; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1117; --panel: #161b22; --fg: #e6edf3; --muted: #8d96a0; --line: #2b323b;
+      --accent: #4c8dff; --accent-fg: #0d1117; --accent-soft: #1a2a44;
+      --you: #2f6fde; --you-fg: #ffffff; --code-bg: #222a33; --pre-bg: #0a0e14; --pre-fg: #e6edf3;
+      --warn-bg: #3a2a0c; --warn-fg: #f5c46b; --shadow: none;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d1117; --panel: #161b22; --fg: #e6edf3; --muted: #8d96a0; --line: #2b323b;
+    --accent: #4c8dff; --accent-fg: #0d1117; --accent-soft: #1a2a44;
+    --you: #2f6fde; --you-fg: #ffffff; --code-bg: #222a33; --pre-bg: #0a0e14; --pre-fg: #e6edf3;
+    --warn-bg: #3a2a0c; --warn-fg: #f5c46b; --shadow: none;
+    color-scheme: dark;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); }
-  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; border-bottom:1px solid var(--line); background:#fff; }
-  header h1 { font-size:16px; margin:0; }
-  main { max-width:860px; margin:0 auto; padding:20px; }
-  #log { display:flex; flex-direction:column; gap:14px; margin-bottom:20px; }
-  .msg { padding:12px 14px; border-radius:8px; border:1px solid var(--line); background:#fff; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .msg.you { background:#eef4fb; border-color:#cfe0f3; }
-  .msg.note { color:var(--muted); font-size:13px; }
-  .sources { margin-top:8px; font-size:13px; color:var(--muted); }
-  .sources code { background:#f0f0f3; padding:1px 5px; border-radius:4px; }
-  form { display:grid; grid-template-columns:1fr auto auto auto; gap:8px; position:sticky; bottom:0; background:var(--bg); padding:10px 0; }
-  textarea { grid-column:1 / -1; min-height:70px; padding:10px; font:inherit; border:1px solid var(--line); border-radius:8px; resize:vertical; }
-  select, button { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
-  button:disabled { opacity:.5; }
-  .center { text-align:center; margin-top:15vh; }
-  a.button { display:inline-block; padding:9px 16px; background:var(--fg); color:#fff; border-radius:6px; text-decoration:none; }
-  [hidden] { display:none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); display: flex; flex-direction: column; }
+  button, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; margin-right: auto; }
+  .brand .logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-size: 15px; }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .select { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-width: 260px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; padding: 6px 12px; color: var(--muted); }
+  .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .icon-btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 10px; display: inline-flex; align-items: center; gap: 6px; }
+  .icon-btn:hover { border-color: var(--accent); }
+  .user { display: flex; align-items: center; gap: 8px; }
+  .user img { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); }
+  .user .name { font-size: 14px; color: var(--muted); }
+
+  /* Layout */
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #log-wrap { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
+  #log { max-width: 860px; margin: 0 auto; padding: 24px 16px 8px; display: flex; flex-direction: column; gap: 18px; }
+
+  /* Landing / empty states */
+  .center { max-width: 560px; margin: 12vh auto 0; padding: 0 16px; text-align: center; }
+  .center h2 { font-size: 26px; margin: 0 0 8px; }
+  .center p { color: var(--muted); margin: 0 0 20px; }
+  .gh-btn { display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px; border-radius: 10px; background: #1f2328; color: #fff; text-decoration: none; font-weight: 600; }
+  .gh-btn:hover { background: #32383f; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 28px; text-align: left; }
+  .feature { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: 13px; color: var(--muted); }
+  .feature b { display: block; color: var(--fg); font-size: 14px; margin-bottom: 2px; }
+  .welcome { text-align: center; padding: 6vh 0 0; }
+  .welcome h2 { margin: 0 0 6px; font-size: 22px; }
+  .welcome p { color: var(--muted); margin: 0 0 18px; }
+  .suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; text-align: left; }
+  .suggestion { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 12px 14px; text-align: left; box-shadow: var(--shadow); }
+  .suggestion:hover { border-color: var(--accent); }
+  .suggestion small { display: block; color: var(--muted); font-size: 12px; }
+
+  /* Messages */
+  .row { display: flex; gap: 10px; align-items: flex-start; }
+  .row.you { justify-content: flex-end; }
+  .avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 14px; background: var(--accent-soft); color: var(--accent); }
+  .bubble { max-width: min(100%, 760px); min-width: 0; }
+  .row.you .bubble { background: var(--you); color: var(--you-fg); padding: 10px 14px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80%; }
+  .row.bot .bubble { flex: 1; }
+  .meta-line { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 11px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px 16px 16px 16px; padding: 12px 16px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+  .card.note { background: var(--warn-bg); color: var(--warn-fg); border-color: transparent; }
+
+  /* Rendered markdown */
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 10px; }
+  .md h3, .md h4, .md h5 { margin: 14px 0 6px; line-height: 1.3; }
+  .md h3 { font-size: 17px; } .md h4 { font-size: 15.5px; } .md h5 { font-size: 14.5px; }
+  .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+  .md li { margin: 2px 0; }
+  .md blockquote { margin: 0 0 10px; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .md a { color: var(--accent); }
+  .md code { background: var(--code-bg); padding: 1px 5px; border-radius: 5px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .md table { border-collapse: collapse; margin: 0 0 10px; display: block; overflow-x: auto; font-size: 14px; }
+  .md th, .md td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+  .md th { background: var(--code-bg); }
+  .codeblock { margin: 0 0 12px; border-radius: 10px; overflow: hidden; background: var(--pre-bg); }
+  .codeblock .head { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px 4px 12px; font-size: 12px; color: #9aa4af; background: rgba(255,255,255,.04); }
+  .codeblock .head button { border: 0; background: transparent; color: #9aa4af; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+  .codeblock .head button:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .codeblock pre { margin: 0; padding: 12px; overflow-x: auto; }
+  .codeblock pre code { background: none; padding: 0; color: var(--pre-fg); font-size: 13px; }
+  .streaming .md > :last-child::after, .streaming .md:empty::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); margin-left: 2px; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .thinking { display: inline-flex; gap: 4px; padding: 4px 0; }
+  .thinking span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: bounce 1.2s infinite ease-in-out; }
+  .thinking span:nth-child(2) { animation-delay: .15s; } .thinking span:nth-child(3) { animation-delay: .3s; }
+  @keyframes bounce { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+
+  /* Sources + actions */
+  .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  .sources .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--fg); text-decoration: none; background: var(--panel); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .actions { display: flex; gap: 4px; margin-top: 6px; opacity: .75; }
+  .actions button { border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 3px 8px; border-radius: 6px; }
+  .actions button:hover { background: var(--code-bg); color: var(--fg); }
+  .status { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  /* Composer */
+  .composer-wrap { padding: 8px 16px 14px; background: linear-gradient(to bottom, transparent, var(--bg) 30%); }
+  .composer { max-width: 860px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 8px 8px 8px 14px; display: flex; gap: 8px; align-items: flex-end; }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; padding: 6px 0; max-height: 200px; min-height: 24px; line-height: 1.5; }
+  .send { border: 0; border-radius: 10px; width: 38px; height: 38px; display: grid; place-items: center; background: var(--accent); color: var(--accent-fg); flex: none; }
+  .send:disabled { opacity: .4; cursor: default; }
+  .send.stop { background: var(--fg); color: var(--bg); }
+  .hint { max-width: 860px; margin: 6px auto 0; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  #jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 110px; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 13px; box-shadow: var(--shadow); }
+  #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+
+  @media (max-width: 640px) {
+    header { padding: 8px 12px; }
+    .user .name { display: none; }
+    .controls { width: 100%; }
+    .select { flex: 1; max-width: none; min-width: 0; }
+    .row.you .bubble { max-width: 90%; }
+    .row.bot .avatar { display: none; }
+    #log { padding: 16px 12px 8px; }
+    .composer-wrap { padding: 6px 10px 10px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Code Chatbot</h1>
-  <div id="who"></div>
+  <div class="brand"><span class="logo" aria-hidden="true">&lt;/&gt;</span> Code Chatbot</div>
+  <div class="controls" id="controls" hidden>
+    <label class="sr-only" for="repo">Repository</label>
+    <select class="select" id="repo"></select>
+    <div class="seg" role="group" aria-label="Answer style">
+      <button type="button" data-mode="explain" aria-pressed="true" title="Plain-language explanation">Explain</button>
+      <button type="button" data-mode="code" aria-pressed="false" title="Show the relevant code">Code</button>
+    </div>
+    <button type="button" class="icon-btn" id="new-chat" title="Clear this conversation">＋ New chat</button>
+  </div>
+  <button type="button" class="icon-btn" id="theme" title="Theme"></button>
+  <div class="user" id="who" hidden>
+    <img id="avatar" alt="" hidden>
+    <span class="name" id="username"></span>
+    <button type="button" class="icon-btn" id="signout">Sign out</button>
+  </div>
 </header>
+
 <main>
   <section id="signed-out" class="center" hidden>
-    <p>Ask questions about the repositories you have access to on GitHub.</p>
-    <a class="button" href="/login">Sign in with GitHub</a>
+    <h2>Ask anything about your code</h2>
+    <p>Answers come from the repositories you can access on GitHub, with links to the exact files they used.</p>
+    <a class="gh-btn" href="/login">
+      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      Sign in with GitHub
+    </a>
+    <div class="features">
+      <div class="feature"><b>Explain code</b>"What does this repo do?" in plain language.</div>
+      <div class="feature"><b>Trace calls</b>"Who calls post_comment?" from the call graph.</div>
+      <div class="feature"><b>Show sources</b>Every answer links the files it used.</div>
+    </div>
   </section>
+
   <section id="no-repos" class="center" hidden>
-    <p>You're signed in, but you don't have access to any repository this chatbot indexes.</p>
+    <h2>No repositories yet</h2>
+    <p>You're signed in, but you don't have access to any repository this chatbot indexes. Ask an admin to add one you can see on GitHub.</p>
   </section>
+
   <section id="chat" hidden>
-    <div id="log"></div>
-    <form id="ask">
-      <textarea id="question" placeholder="e.g. How does the indexer skip secrets?  ·  Who calls reindex_repo?" maxlength="2000" required></textarea>
-      <select id="repo" aria-label="Repository"></select>
-      <select id="mode" aria-label="Answer style">
-        <option value="explain">Simple explanation</option>
-        <option value="code">Show code</option>
-      </select>
-      <button class="primary" type="submit" id="send">Ask</button>
-    </form>
+    <div id="log-wrap">
+      <div id="log" aria-live="polite"></div>
+    </div>
+    <button type="button" id="jump" hidden>↓ Jump to latest</button>
+    <div class="composer-wrap">
+      <form class="composer" id="ask">
+        <label class="sr-only" for="question">Your question</label>
+        <textarea id="question" rows="1" maxlength="2000" placeholder="Ask about the code…  e.g. Who calls reindex_repo?"></textarea>
+        <button type="submit" class="send" id="send" title="Send (Enter)" aria-label="Send" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </form>
+      <div class="hint"><span>Enter to send · Shift+Enter for a new line · each question is answered on its own</span><span id="count"></span></div>
+    </div>
   </section>
 </main>
-<script>
-// Everything rendered here uses textContent, never innerHTML: answers are
-// LLM output over attacker-writable repo content.
-const $ = (id) => document.getElementById(id);
 
-function addMessage(cls, text, sources) {
-  const div = document.createElement("div");
-  div.className = "msg " + cls;
-  div.textContent = text;
-  addSources(div, sources);
-  $("log").append(div);
-  div.scrollIntoView({ block: "end" });
-  return div;
+<script>
+// SECURITY: answers are LLM output over repository files anyone with commit
+// access can write. Nothing here uses innerHTML/insertAdjacentHTML: the
+// Markdown renderer builds DOM nodes and sets text with textContent, and only
+// http(s) links become <a> elements.
+const $ = (id) => document.getElementById(id);
+const MAX_CHARS = 2000;
+const STORE_KEY = "codechat.v1";
+const SUGGESTIONS = [
+  ["What does this repo do?", "A plain-language overview"],
+  ["How is the project structured?", "Main folders and what lives where"],
+  ["Where is authentication handled?", "Find the relevant code"],
+  ["What are the main entry points?", "Scripts, servers, CLIs"],
+];
+
+const state = { me: null, mode: "explain", busy: false, abort: null, messages: [] };
+
+/* ---------- storage (per-viewer conveniences only) ---------- */
+function load(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch (_) { return fallback; } }
+function save(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
+function saveHistory() {
+  // row/card are live DOM nodes, not data.
+  const plain = state.messages.slice(-60).map(({ row, card, ...rest }) => rest);
+  try { sessionStorage.setItem(STORE_KEY, JSON.stringify(plain)); } catch (_) {}
+}
+function loadHistory() {
+  try { const raw = sessionStorage.getItem(STORE_KEY); return raw ? JSON.parse(raw) : []; } catch (_) { return []; }
 }
 
-// FastAPI's `detail` is a string for our own errors but an array of
-// objects for request-validation (422) errors.
+/* ---------- theme ---------- */
+const THEMES = ["auto", "light", "dark"];
+function applyTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  $("theme").textContent = t === "dark" ? "☾" : t === "light" ? "☀" : "◐";
+  $("theme").title = "Theme: " + t + " (click to change)";
+}
+let theme = load("codechat.theme", "auto");
+applyTheme(theme);
+$("theme").onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; save("codechat.theme", theme); applyTheme(theme); };
+
+/* ---------- helpers ---------- */
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
 function errorText(detail, status) {
+  // FastAPI's `detail` is a string for our own errors, an array for 422s.
   if (Array.isArray(detail)) return detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
   return detail || ("HTTP " + status);
 }
+function githubFileUrl(repo, path) {
+  return "https://github.com/" + repo.split("/").map(encodeURIComponent).join("/") +
+    "/blob/HEAD/" + path.split("/").map(encodeURIComponent).join("/");
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); } catch (_) {
+    const t = el("textarea"); t.value = text; document.body.append(t); t.select();
+    try { document.execCommand("copy"); } catch (_) {} t.remove();
+  }
+  const old = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(() => { btn.textContent = old; }, 1400);
+}
 
+/* ---------- safe Markdown -> DOM ---------- */
+const SAFE_URL = /^https?:\/\//i;
+const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|\*([^*\s][^*\n]*?)\*|(?<![\w])_([^_\s][^_\n]*?)_(?![\w])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+
+function renderInline(text, parent) {
+  let last = 0, m;
+  INLINE.lastIndex = 0;
+  while ((m = INLINE.exec(text))) {
+    if (m.index > last) parent.append(text.slice(last, m.index));
+    if (m[1]) parent.append(el("code", null, m[2].replace(/^ (.*) $/, "$1")));
+    else if (m[3] || m[4]) { const b = el("strong"); renderInline(m[3] || m[4], b); parent.append(b); }
+    else if (m[5] || m[6]) { const i = el("em"); renderInline(m[5] || m[6], i); parent.append(i); }
+    else if (m[7]) {
+      if (SAFE_URL.test(m[8])) {
+        const a = el("a"); a.href = m[8]; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+        renderInline(m[7], a); parent.append(a);
+      } else parent.append(m[7]);
+    }
+    last = INLINE.lastIndex;
+  }
+  if (last < text.length) parent.append(text.slice(last));
+}
+
+function codeBlock(lang, code) {
+  const wrap = el("div", "codeblock");
+  const head = el("div", "head");
+  head.append(el("span", null, lang || "code"));
+  const btn = el("button", null, "Copy"); btn.type = "button";
+  btn.onclick = () => copyText(code, btn);
+  head.append(btn);
+  const pre = el("pre"); pre.append(el("code", null, code));
+  wrap.append(head, pre);
+  return wrap;
+}
+
+const RE = {
+  fence: /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/,
+  heading: /^(#{1,6})\s+(.*?)\s*#*\s*$/,
+  hr: /^\s*([-*_])(\s*\1){2,}\s*$/,
+  quote: /^\s*>\s?(.*)$/,
+  item: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/,
+  tableSep: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,
+};
+function splitRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+function renderMarkdown(src) {
+  const root = el("div", "md");
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  let i = 0, para = [];
+  const flush = () => {
+    if (!para.length) return;
+    const p = el("p"); renderInline(para.join(" "), p); root.append(p); para = [];
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    let m;
+    if ((m = line.match(RE.fence))) {
+      flush();
+      const fence = m[1], lang = m[2], body = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) body.push(lines[i++]);
+      i++; // closing fence (absent while streaming: block simply runs to the end)
+      root.append(codeBlock(lang, body.join("\n")));
+      continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    if ((m = line.match(RE.heading))) {
+      flush();
+      const h = el("h" + Math.min(5, Math.max(3, m[1].length + 2)));
+      renderInline(m[2], h); root.append(h); i++; continue;
+    }
+    if (RE.hr.test(line)) { flush(); root.append(el("hr")); i++; continue; }
+    if (RE.quote.test(line)) {
+      flush();
+      const body = [];
+      while (i < lines.length && (m = lines[i].match(RE.quote))) { body.push(m[1]); i++; }
+      const q = el("blockquote"); q.append(...renderMarkdown(body.join("\n")).childNodes); root.append(q);
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && RE.tableSep.test(lines[i + 1])) {
+      flush();
+      const table = el("table"), thead = el("thead"), tbody = el("tbody"), hr = el("tr");
+      splitRow(line).forEach((c) => { const th = el("th"); renderInline(c, th); hr.append(th); });
+      thead.append(hr); i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const tr = el("tr");
+        splitRow(lines[i]).forEach((c) => { const td = el("td"); renderInline(c, td); tr.append(td); });
+        tbody.append(tr); i++;
+      }
+      table.append(thead, tbody); root.append(table);
+      continue;
+    }
+    if (RE.item.test(line)) {
+      flush();
+      // Nested lists by indentation, using a stack of [indent, listElement].
+      const stack = [];
+      while (i < lines.length) {
+        const im = lines[i].match(RE.item);
+        if (!im) {
+          // Continuation line of the previous item (indented, non-blank).
+          if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && stack.length) {
+            const li = stack[stack.length - 1][1].lastElementChild;
+            if (li) { li.append(" "); renderInline(lines[i].trim(), li); }
+            i++; continue;
+          }
+          break;
+        }
+        const indent = im[1].replace(/\t/g, "    ").length;
+        const ordered = /\d/.test(im[2]);
+        while (stack.length && indent < stack[stack.length - 1][0]) stack.pop();
+        if (!stack.length || indent > stack[stack.length - 1][0]) {
+          const list = el(ordered ? "ol" : "ul");
+          if (stack.length) {
+            const parentLi = stack[stack.length - 1][1].lastElementChild;
+            (parentLi || stack[stack.length - 1][1]).append(list);
+          } else root.append(list);
+          stack.push([indent, list]);
+        }
+        const li = el("li"); renderInline(im[3], li);
+        stack[stack.length - 1][1].append(li);
+        i++;
+      }
+      continue;
+    }
+    para.push(line.trim()); i++;
+  }
+  flush();
+  return root;
+}
+
+/* ---------- scrolling ---------- */
+const wrap = () => $("log-wrap");
+function nearBottom() { const w = wrap(); return w.scrollHeight - w.scrollTop - w.clientHeight < 80; }
+function toBottom(force) { if (force || nearBottom()) { const w = wrap(); w.scrollTop = w.scrollHeight; } updateJump(); }
+function updateJump() { $("jump").hidden = nearBottom(); }
+
+/* ---------- rendering messages ---------- */
+function welcome() {
+  const box = el("div", "welcome");
+  box.append(el("h2", null, "What would you like to know?"));
+  box.append(el("p", null, "Ask about " + ($("repo").value || "your repository") + ". Answers list the files they used."));
+  const grid = el("div", "suggestions");
+  for (const [q, sub] of SUGGESTIONS) {
+    const b = el("button", "suggestion"); b.type = "button";
+    b.append(q); b.append(el("small", null, sub));
+    b.onclick = () => ask(q);
+    grid.append(b);
+  }
+  box.append(grid);
+  return box;
+}
+
+function renderAll() {
+  const log = $("log");
+  log.replaceChildren();
+  if (!state.messages.length) { log.append(welcome()); return; }
+  for (const m of state.messages) log.append(m.role === "you" ? userRow(m) : botRow(m));
+  toBottom(true);
+}
+
+function userRow(m) {
+  const row = el("div", "row you");
+  row.append(el("div", "bubble", m.text));
+  return row;
+}
+
+function botRow(m) {
+  const row = el("div", "row bot");
+  row.append(el("div", "avatar", "</>"));
+  const bubble = el("div", "bubble");
+  const meta = el("div", "meta-line");
+  meta.append(el("span", null, m.repo));
+  meta.append(el("span", "pill", m.mode === "code" ? "Code" : "Explain"));
+  if (m.usedGraph) meta.append(el("span", "pill", "call graph"));
+  bubble.append(meta);
+
+  const card = el("div", "card" + (m.status === "note" || m.status === "error" ? " note" : ""));
+  bubble.append(card);
+  row.append(bubble);
+  m.card = card;
+  m.row = row;
+  fillCard(m);
+  return row;
+}
+
+function fillCard(m) {
+  const card = m.card;
+  card.classList.toggle("streaming", m.status === "streaming");
+  card.classList.toggle("note", m.status === "note" || m.status === "error");
+  const parts = [];
+  if (m.status === "waiting") {
+    const t = el("div", "thinking"); t.setAttribute("aria-label", "Thinking");
+    t.append(el("span"), el("span"), el("span"));
+    parts.push(t);
+  } else {
+    parts.push(renderMarkdown(m.text || ""));
+  }
+  if (m.status === "truncated") parts.push(el("div", "status", "The answer was cut off: the connection to the AI model dropped."));
+  if (m.status === "stopped") parts.push(el("div", "status", "Stopped."));
+  if (m.sources && m.sources.length && m.status !== "waiting") {
+    const s = el("div", "sources");
+    s.append(el("span", "label", "Sources"));
+    for (const p of m.sources) {
+      const a = el("a", "chip");
+      a.href = githubFileUrl(m.repo, p); a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.title = p + " (open on GitHub)";
+      a.textContent = "📄 " + p;
+      s.append(a);
+    }
+    parts.push(s);
+  }
+  card.replaceChildren(...parts);
+  // Actions live under the card so re-rendering the card keeps them stable.
+  let actions = m.row && m.row.querySelector(".actions");
+  const done = !["waiting", "streaming"].includes(m.status);
+  if (done && m.row && !actions) {
+    actions = el("div", "actions");
+    if (m.text) {
+      const c = el("button", null, "Copy answer"); c.type = "button";
+      c.onclick = () => copyText(m.text, c); actions.append(c);
+    }
+    const r = el("button", null, "↻ Ask again"); r.type = "button";
+    r.onclick = () => ask(m.question, m.repo, m.mode);
+    actions.append(r);
+    card.after(actions);
+  }
+}
+
+/* ---------- streaming ---------- */
+let renderQueued = null;
+function scheduleRender(m) {
+  if (renderQueued) return;
+  renderQueued = requestAnimationFrame(() => { renderQueued = null; const stick = nearBottom(); fillCard(m); if (stick) toBottom(true); else updateJump(); });
+}
+
+async function ask(question, repo, mode) {
+  question = (question || "").trim();
+  if (!question || state.busy) return;
+  repo = repo || $("repo").value;
+  mode = mode || state.mode;
+  if (!state.messages.length) $("log").replaceChildren();
+
+  const you = { role: "you", text: question };
+  const bot = { role: "bot", text: "", question, repo, mode, sources: [], status: "waiting" };
+  state.messages.push(you, bot);
+  $("log").append(userRow(you), botRow(bot));
+  toBottom(true);
+  setBusy(true);
+
+  const ctrl = new AbortController();
+  state.abort = ctrl;
+  try {
+    const res = await fetch("/api/ask/stream", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo_id: repo, question, mode }), signal: ctrl.signal,
+    });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok) {
+      let detail = null; try { detail = (await res.json()).detail; } catch (_) {}
+      bot.status = "error"; bot.text = "**Couldn't answer:** " + errorText(detail, res.status);
+      return;
+    }
+    let done = null, buffer = "";
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    const handle = (line) => {
+      if (!line.trim()) return;
+      const ev = JSON.parse(line);
+      if (ev.type === "meta") { bot.sources = ev.sources || []; bot.usedGraph = !!ev.used_graph; }
+      else if (ev.type === "delta") { bot.status = "streaming"; bot.text += ev.text; scheduleRender(bot); }
+      else if (ev.type === "done") done = ev;
+    };
+    for (;;) {
+      const { value, done: finished } = await reader.read();
+      if (finished) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) { handle(buffer.slice(0, nl)); buffer = buffer.slice(nl + 1); }
+    }
+    handle(buffer + decoder.decode());
+    if (!done || done.truncated) bot.status = "truncated";
+    else bot.status = done.ok ? "ok" : "note";
+  } catch (err) {
+    if (err && err.name === "AbortError") bot.status = "stopped";
+    else { bot.status = "error"; bot.text = bot.text || "**Network error.** Check your connection and try again."; }
+  } finally {
+    if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = null; }
+    // Re-create the meta line so a late "call graph" flag shows up.
+    const fresh = botRow(bot);
+    bot.row && bot.row.replaceWith(fresh);
+    state.abort = null;
+    setBusy(false);
+    saveHistory();
+    toBottom(false);
+  }
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  const send = $("send");
+  send.classList.toggle("stop", busy);
+  send.title = busy ? "Stop" : "Send (Enter)";
+  send.setAttribute("aria-label", busy ? "Stop" : "Send");
+  send.replaceChildren(busy ? stopIcon() : sendIcon());
+  updateSend();
+  if (!busy) $("question").focus();
+}
+function svg(path, filled) {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg");
+  s.setAttribute("width", "18"); s.setAttribute("height", "18"); s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  if (filled) s.setAttribute("fill", "currentColor");
+  else { s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2.2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); }
+  const p = document.createElementNS(ns, "path"); p.setAttribute("d", path); s.append(p);
+  return s;
+}
+const sendIcon = () => svg("M12 19V5M5 12l7-7 7 7");
+const stopIcon = () => svg("M7 7h10v10H7z", true);
+
+/* ---------- composer ---------- */
+const q = $("question");
+function autosize() { q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 200) + "px"; }
+function updateSend() {
+  const len = q.value.length;
+  $("send").disabled = !state.busy && !q.value.trim();
+  $("count").textContent = len > MAX_CHARS * 0.8 ? len + " / " + MAX_CHARS : "";
+}
+q.addEventListener("input", () => { autosize(); updateSend(); });
+q.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("ask").requestSubmit(); }
+});
+$("ask").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (state.busy) { state.abort && state.abort.abort(); return; }
+  const text = q.value;
+  q.value = ""; autosize(); updateSend();
+  ask(text);
+});
+$("jump").onclick = () => toBottom(true);
+wrap().addEventListener("scroll", updateJump);
+
+/* ---------- header controls ---------- */
+document.querySelectorAll(".seg button").forEach((b) => {
+  b.onclick = () => {
+    state.mode = b.dataset.mode; save("codechat.mode", state.mode);
+    document.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  };
+});
+$("new-chat").onclick = () => {
+  if (state.busy && state.abort) state.abort.abort();
+  state.messages = []; saveHistory(); renderAll(); q.focus();
+};
+$("repo").onchange = () => { save("codechat.repo", $("repo").value); if (!state.messages.length) renderAll(); };
+$("signout").onclick = async () => {
+  try { await fetch("/logout", { method: "POST" }); } catch (_) {}
+  try { sessionStorage.removeItem(STORE_KEY); } catch (_) {}
+  location.reload();
+};
+
+/* ---------- start ---------- */
 function showFatal(text) {
-  const p = document.createElement("p");
-  p.className = "center";
-  p.textContent = text;
+  const p = el("p", "center", text);
   document.querySelector("main").prepend(p);
 }
 
@@ -88,107 +643,38 @@ async function init() {
   if (res.status === 401) { $("signed-out").hidden = false; return; }
   if (!res.ok) { showFatal("The chatbot is unavailable right now (HTTP " + res.status + "). Try again later."); return; }
   const me = await res.json();
-  const who = $("who");
-  who.textContent = me.user + " · ";
-  const out = document.createElement("button");
-  out.textContent = "Sign out";
-  out.onclick = async () => { await fetch("/logout", { method: "POST" }); location.reload(); };
-  who.append(out);
+  state.me = me;
+
+  $("who").hidden = false;
+  $("username").textContent = me.user;
+  const av = $("avatar");
+  av.src = "https://github.com/" + encodeURIComponent(me.user) + ".png?size=64";
+  av.onload = () => { av.hidden = false; };
+
   if (!me.repos.length) { $("no-repos").hidden = false; return; }
+  const saved = load("codechat.repo", "");
   for (const r of me.repos) {
-    const o = document.createElement("option");
-    o.value = r; o.textContent = r;
+    const o = el("option", null, r); o.value = r;
+    if (r === saved) o.selected = true;
     $("repo").append(o);
   }
+  state.mode = load("codechat.mode", "explain") === "code" ? "code" : "explain";
+  document.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.mode === state.mode)));
+
+  // Restore this tab's conversation, dropping question/answer pairs for
+  // repos the user lost access to.
+  const past = loadHistory(), kept = [];
+  for (let k = 0; k + 1 < past.length; k += 2) {
+    if (past[k].role === "you" && past[k + 1].role === "bot" && me.repos.includes(past[k + 1].repo)) kept.push(past[k], past[k + 1]);
+  }
+  state.messages = kept;
+  for (const m of state.messages) if (m.status === "waiting" || m.status === "streaming") m.status = "stopped";
+
+  $("controls").hidden = false;
   $("chat").hidden = false;
-  $("question").focus();
+  renderAll();
+  q.focus();
 }
-
-function addSources(div, sources) {
-  if (!sources || !sources.length) return;
-  const s = document.createElement("div");
-  s.className = "sources";
-  s.append("Sources: ");
-  sources.forEach((p, i) => {
-    if (i) s.append(", ");
-    const c = document.createElement("code");
-    c.textContent = p;
-    s.append(c);
-  });
-  div.append(s);
-}
-
-// Streams newline-delimited JSON events from /api/ask/stream:
-// meta (sources) -> delta (text pieces) -> done (ok / truncated).
-async function askStreaming(payload) {
-  const res = await fetch("/api/ask/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (res.status === 401) { location.reload(); return null; }
-  if (!res.ok) {
-    let detail = null;
-    try { detail = (await res.json()).detail; } catch (_) {}
-    return { error: errorText(detail, res.status) };
-  }
-  const bubble = addMessage("bot", "");
-  const text = document.createElement("span");
-  bubble.append(text);
-  let sources = [];
-  let done = null;
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const handle = (line) => {
-    if (!line.trim()) return;
-    const ev = JSON.parse(line);
-    if (ev.type === "meta") sources = ev.sources || [];
-    else if (ev.type === "delta") { text.textContent += ev.text; bubble.scrollIntoView({ block: "end" }); }
-    else if (ev.type === "done") done = ev;
-  };
-  for (;;) {
-    const { value, done: finished } = await reader.read();
-    if (finished) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      handle(buffer.slice(0, nl));
-      buffer = buffer.slice(nl + 1);
-    }
-  }
-  handle(buffer + decoder.decode());
-  if (!done || done.truncated) {
-    const cut = document.createElement("div");
-    cut.className = "sources";
-    cut.textContent = "(The answer was cut off - the LLM connection dropped.)";
-    bubble.append(cut);
-  }
-  if (done && !done.ok && !done.truncated) bubble.className = "msg note";
-  addSources(bubble, sources);
-  return {};
-}
-
-$("ask").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const question = $("question").value.trim();
-  if (!question) return;
-  addMessage("you", question);
-  $("question").value = "";
-  $("send").disabled = true;
-  try {
-    const result = await askStreaming({ repo_id: $("repo").value, question, mode: $("mode").value });
-    if (result && result.error) addMessage("note", "Error: " + result.error);
-  } catch (err) {
-    addMessage("note", "Network error, please try again.");
-  } finally {
-    $("send").disabled = false;
-  }
-});
-
-$("question").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("ask").requestSubmit();
-});
 
 init();
 </script>
