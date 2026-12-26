@@ -35,7 +35,10 @@ echo "Running Semgrep on changed files..."
 # named registry ruleset instead of the project-profiling "auto" config, so
 # --metrics=off works with it. Still needs network to fetch the ruleset;
 # vendoring it locally is a documented follow-up (see docs/DECISIONS.md).
-semgrep --config=p/ci --metrics=off --json --output findings/semgrep.json "${CHANGED_FILES[@]}" 2>/dev/null
+# p/ci alone missed eval(), shell=True and pickle.loads in a test PR, so
+# p/security-audit and p/python run alongside it (see docs/DECISIONS.md).
+semgrep --config=p/ci --config=p/security-audit --config=p/python \
+    --metrics=off --json --output findings/semgrep.json "${CHANGED_FILES[@]}" 2>/dev/null
 SEMGREP_RC=$?
 
 if [ ! -f findings/semgrep.json ]; then
