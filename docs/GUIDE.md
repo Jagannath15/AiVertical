@@ -126,7 +126,7 @@ Same page, then **Fine-grained tokens** → Generate new token.
 > `docker compose logs chatbot | grep "Admin setup code"`, and click
 > **Create on GitHub**. That creates a GitHub App with least-privilege
 > permissions, and sign-in uses it. Nobody copies a client secret.
-> Then click **Add or remove repositories on GitHub**, install the App on
+> Then click **Add or remove on GitHub**, install the App on
 > the repos you want, and switch on **PR review**, **Chatbot** or both for each.
 > **Save changes** creates the Jenkins credentials and one job per reviewed repo,
 > and indexes the chatbot's repos. Repos need no Jenkinsfile, and Step 7 below

@@ -6,105 +6,166 @@
 <title>Admin · Code Chatbot</title>
 <link rel="stylesheet" href="/static/theme.css">
 <style>
-  main { max-width: 1160px; margin: 0 auto; padding: 28px 16px 60px; }
-  h1 { font-size: 34px; margin: 0 0 6px; }
-  main > .card, .banner { max-width: 760px; }
-  .cols > div { min-width: 0; }
-  @media (min-width: 1000px) { .cols { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 24px; align-items: start; } }
-  .lead { color: var(--muted); margin: 0 0 24px; }
-  .card { padding: 20px 22px 22px; margin-bottom: 20px; }
-  .card h2 { font-size: 20px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  main { max-width: 1140px; margin: 0 auto; padding: 26px 18px 110px; }
+  .card { padding: 22px 24px 24px; min-width: 0; }
   .card p { margin: 0 0 12px; }
+  h1 { font-size: 32px; margin: 0; }
+  h2 { font-size: 21px; margin: 0; }
   .muted { color: var(--muted); }
-  .step { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: inline-grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; }
-  .step.done { background: var(--ok-bg); color: var(--ok-fg); }
-  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
-  .field label { font-size: 13px; font-weight: 600; }
-  .field small { color: var(--muted); font-size: 12px; }
-  input[type=text], input[type=password], select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); width: 100%; max-width: 380px; }
-  input[type=text]:focus, input[type=password]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .radios { display: flex; gap: 16px; flex-wrap: wrap; }
-  .radios label { font-weight: 500; display: flex; gap: 6px; align-items: center; }
-  code, .cmd { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
-  .cmd { display: block; padding: 8px 10px; margin: 6px 0 12px; overflow-x: auto; white-space: pre; }
-  .perms { margin: 0 0 14px; padding: 0; list-style: none; display: grid; gap: 4px; }
-  .perms li { font-size: 14px; }
-  .perms b { display: inline-block; min-width: 130px; }
-  .banner { border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
-  .banner.ok { background: var(--ok-bg); color: var(--ok-fg); }
-  .banner.err { background: var(--err-bg); color: var(--err-fg); }
-  .banner.warn { background: var(--warn-bg); color: var(--warn-fg); }
-  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 14px; font-size: 14px; }
-  .kv dt { color: var(--muted); }
-  .kv dd { margin: 0; }
-  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  .inline-error { color: var(--err-fg); font-size: 13px; margin-top: 6px; }
-  table.repos { width: 100%; border-collapse: collapse; font-size: 14px; }
-  table.repos th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  table.repos td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  table.repos tr:last-child td { border-bottom: 0; }
-  table.repos td.repo { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
-  .switch { position: relative; display: inline-block; width: 40px; height: 22px; }
-  .switch input { opacity: 0; width: 0; height: 0; }
-  .switch span { position: absolute; inset: 0; background: var(--line); box-shadow: inset 0 2px 3px rgba(0,0,0,.25); border-radius: 999px; transition: background .15s; cursor: pointer; }
-  .switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: linear-gradient(#fff, #dfe5ea); border-radius: 50%; box-shadow: 0 2px 3px rgba(0,0,0,.4); transition: transform .18s cubic-bezier(.3, 1.6, .5, 1); }
-  .switch input:checked + span { background: var(--accent); }
-  .switch input:checked + span::before { transform: translateX(18px); }
-  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .changed { font-size: 11px; color: var(--warn-fg); background: var(--warn-bg); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
-  .switch input:disabled + span { opacity: .55; cursor: default; }
-  .index { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .index.failed { color: var(--err-fg); }
-  .health { list-style: none; margin: 0 0 14px; padding: 0; }
-  .health li { display: grid; grid-template-columns: 22px 1fr; gap: 0 4px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-  .health li:last-child { border-bottom: 0; }
-  .health .detail { color: var(--muted); overflow-wrap: anywhere; }
-  .health .ok { color: var(--ok-fg); } .health .warn { color: var(--warn-fg); } .health .error { color: var(--err-fg); }
-  .health .detail { grid-column: 2; }
-  .consent { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-bottom: 14px; }
-  .consent input { margin-top: 5px; }
-  .sync { margin-top: 12px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
-  .sync.ok { background: var(--ok-bg); color: var(--ok-fg); }
-  .sync.err { background: var(--err-bg); color: var(--err-fg); }
+  .small { font-size: 13px; }
+  .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .head > :first-child { margin-right: auto; }
+  .icon-btn { text-decoration: none; }
+  .cols { display: grid; gap: 22px; margin-top: 22px; }
+  .side { display: grid; gap: 22px; align-content: start; min-width: 0; }
+  @media (min-width: 980px) { .cols { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; } }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+
+  .note { border-radius: 10px; padding: 10px 14px; font-size: 14px; overflow-wrap: anywhere; }
+  .note.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .note.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .note.err, .note.error { background: var(--err-bg); color: var(--err-fg); }
+  #banner { margin-bottom: 18px; }
+
+  /* Platform status: one block per part, its windows lit in the state's colour. */
+  .parts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin: 16px 0 0; padding: 0; list-style: none; }
+  .part { --lit: var(--line); width: 100%; height: 100%; border: 0; background: none; border-radius: 12px; padding: 12px 4px 10px; display: grid; justify-items: center; align-content: start; gap: 1px; text-align: center; }
+  .part.ok { --lit: #46c97f; } .part.warn { --lit: var(--lamp); } .part.error { --lit: #f0584c; }
+  .part svg { width: 92px; height: 84px; overflow: visible; }
+  .part .body { transition: transform .16s ease-out; }
+  .part:hover .body { transform: translateY(-4px); }
+  .part[aria-pressed="true"] { background: var(--accent-soft); }
+  .part[aria-pressed="true"] .body { transform: translateY(-4px); }
+  .part b { font-weight: 600; font-size: 14px; line-height: 1.3; margin-top: 6px; }
+  .part small { font-size: 12.5px; color: var(--muted); }
+  .part.warn small { color: var(--warn-fg); font-weight: 600; } .part.error small { color: var(--err-fg); font-weight: 600; }
+  .shade { fill: var(--city-shadow); opacity: .2; }
+  .wall { fill: var(--city-code); } .dim { fill: #000; opacity: .2; } .dim.more { opacity: .36; }
+  .roof { fill: var(--city-docs); }
+  .window { fill: var(--lit); transition: fill .3s; }
+  .glyph { fill: none; stroke: var(--fg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  :root[data-theme="dark"] .glyph { stroke: #fff; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .glyph { stroke: #fff; } }
+  #part-notes { display: grid; gap: 8px; margin-top: 14px; }
+  #part-notes:empty { display: none; }
+  #part-notes .note { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; }
+  #part-notes .note span { flex: 1 1 260px; }
+  #part-notes .plain { background: var(--code-bg); }
+  .link { border: 0; background: none; padding: 0; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 760px) { .parts { grid-template-columns: repeat(3, minmax(0, 1fr)); } .part svg { width: 72px; height: 66px; } h1 { font-size: 26px; } .card { padding: 18px 16px 20px; } }
+
+  /* Repositories */
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .repos { list-style: none; margin: 16px 0 0; padding: 0; }
+  .repo { display: grid; grid-template-columns: minmax(0, 1fr) 132px 132px; gap: 6px 14px; align-items: center; padding: 15px 0; border-top: 1px solid var(--line); }
+  .repo { position: relative; }
+  .repo.changed::before { content: ""; position: absolute; left: -12px; top: 15px; bottom: 15px; width: 4px; border-radius: 2px; background: var(--accent); }
+  .repo-name { overflow-wrap: anywhere; line-height: 1.35; }
+  .repo-name > a { color: inherit; text-decoration: none; font-weight: 600; font-size: 16px; }
+  .repo-name > a:hover { text-decoration: underline; }
+  .repo-name .muted { font-size: 13px; display: block; }
+  .meta { font-size: 13px; color: var(--muted); display: flex; gap: 4px 14px; flex-wrap: wrap; margin-top: 2px; }
+  .meta:empty { display: none; }
+  .meta .failed { color: var(--err-fg); }
+  .busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .switch { display: flex; align-items: center; gap: 9px; font-size: 14px; cursor: pointer; position: relative; }
+  .switch input { position: absolute; opacity: 0; width: 44px; height: 24px; margin: 0; cursor: pointer; }
+  .switch .track { position: relative; width: 44px; height: 24px; flex: none; border-radius: 999px; background: var(--thumb); box-shadow: inset 0 2px 3px rgba(0, 0, 0, .28); transition: background-color .15s; }
+  .switch .track::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%; background: linear-gradient(#fff, #dfe5ea); box-shadow: 0 2px 3px rgba(0, 0, 0, .4); transition: transform .16s ease-out; }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::before { transform: translateX(20px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch input:disabled, .switch input:disabled ~ * { cursor: default; }
+  .switch input:disabled + .track { opacity: .5; }
+  @media (max-width: 620px) { .repo { grid-template-columns: 1fr 1fr; } .repo-name { grid-column: 1 / -1; } }
+  .sync { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; color: var(--muted); }
+  .sync > span { margin-right: auto; }
+  .sync.err { color: var(--err-fg); }
+  .explain { margin: 6px 0 0; display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+  .explain b { color: var(--fg); font-weight: 600; }
+
+  .savebar { position: fixed; z-index: 5; left: 50%; bottom: 18px; width: min(760px, calc(100% - 28px)); transform: translate(-50%, 160%); visibility: hidden; background: var(--raised); border-radius: 14px; padding: 13px 18px 15px; display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; box-shadow: 0 0 0 1px var(--line), 0 18px 40px -12px rgba(0, 0, 0, .5); transition: transform .2s ease-out, visibility .2s; }
+  .savebar.open { transform: translate(-50%, 0); visibility: visible; }
+  .savebar > div { flex: 1 1 240px; }
+  .savebar small { display: block; color: var(--warn-fg); }
+
+  /* Forms */
+  input[type=text], input[type=password] { padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); width: 100%; }
+  input[type=text]:focus, input[type=password]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .field { display: grid; gap: 4px; margin-bottom: 14px; }
+  .field > label, .label { font-size: 13px; font-weight: 600; }
+  .field small { color: var(--muted); font-size: 12.5px; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .choice { position: relative; cursor: pointer; }
+  .choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .choice span { display: block; height: 100%; padding: 9px 12px; border-radius: 10px; background: var(--raised); box-shadow: 0 0 0 1px var(--line); font-weight: 600; font-size: 14px; line-height: 1.35; }
+  .choice small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
+  .choice:hover span { box-shadow: 0 0 0 1px var(--accent); }
+  .choice input:checked + span { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+  .choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .consent { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; line-height: 1.45; margin-bottom: 16px; cursor: pointer; }
+  .consent input { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+  .now { font: 600 15px/1.4 var(--mono); overflow-wrap: anywhere; }
+  code, .cmd { font: 13px/1.6 var(--mono); }
+  code { background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
+  .cmd { background: var(--pre-bg); color: var(--pre-fg); border-radius: 10px; padding: 12px 14px; margin: 8px 0 16px; overflow-x: auto; white-space: pre; }
+
+  /* First-time setup, sign-in, no access */
+  .solo { max-width: 620px; margin: 22px auto 0; }
+  .solo h1 { margin-bottom: 10px; }
+  .steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 22px; }
+  .steps li { flex: 1; font-size: 13px; color: var(--muted); border-top: 4px solid var(--line); padding-top: 7px; }
+  .steps li.now-step { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+  .steps li.done { border-color: var(--ok-fg); }
+  .perms { margin: 6px 0 18px; padding: 0; list-style: none; font-size: 14px; }
+  .perms li { display: grid; grid-template-columns: 190px 1fr; gap: 0 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+  @media (max-width: 520px) { .perms li { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
   <div class="brand"><span class="mark" aria-hidden="true"></span><span>Code Chatbot <small>· Admin</small></span></div>
-  <a href="/" class="muted">← Back to chat</a>
+  <a href="/" class="icon-btn" id="to-chat">Open chat</a>
+  <button type="button" class="icon-btn" id="theme" title="Theme"></button>
   <div class="user" id="user" hidden><img id="avatar" alt=""><span id="username"></span></div>
 </header>
 
 <main>
-  <h1>Platform setup</h1>
-  <p class="lead">Connect GitHub once here. The PR reviews in Jenkins and this chatbot use it, so nobody copies tokens by hand.</p>
-
-  <div id="banner" class="banner" hidden></div>
+  <div id="banner" class="note" role="status" hidden></div>
   <p id="loading" class="muted">Loading…</p>
 
-  <!-- 1. Unlock with the setup code (fresh install, no GitHub App yet) -->
-  <section class="card" id="unlock" hidden>
-    <h2><span class="step">1</span> Enter the setup code</h2>
-    <p>This server isn't connected to GitHub yet. To prove you run it, enter the one-time code from the chatbot's log. Run this on the server:</p>
-    <code class="cmd">docker compose logs chatbot | grep "Admin setup code"</code>
-    <form id="unlock-form" class="actions">
-      <input type="text" id="setup-code" autocomplete="off" spellcheck="false" placeholder="Setup code" aria-label="Setup code" required>
+  <section class="card solo" id="unlock" hidden>
+    <ol class="steps"><li class="now-step">Unlock</li><li>Connect GitHub</li><li>Choose repositories</li></ol>
+    <h1>Set up this server</h1>
+    <p>First, prove that you run it: enter the one-time code from the chatbot's log. This command, run on the server, shows it:</p>
+    <div class="actions" id="shells">
+      <button type="button" class="icon-btn" data-shell="sh" aria-pressed="true">Linux / macOS</button>
+      <button type="button" class="icon-btn" data-shell="ps" aria-pressed="false">Windows PowerShell</button>
+      <button type="button" class="icon-btn" id="copy-cmd">Copy command</button>
+    </div>
+    <div class="cmd" id="cmd" tabindex="0"></div>
+    <form id="unlock-form">
+      <div class="field">
+        <label for="setup-code">Setup code</label>
+        <input type="text" id="setup-code" autocomplete="off" spellcheck="false" required>
+        <small>The chatbot prints a new code each time it restarts.</small>
+      </div>
+      <div class="note err field" id="unlock-error" role="alert" hidden></div>
       <button class="btn" type="submit">Continue</button>
     </form>
-    <div class="inline-error" id="unlock-error" hidden></div>
-    <p class="muted" style="margin-top:12px;font-size:13px">On Windows PowerShell: <code>docker compose logs chatbot | Select-String "Admin setup code"</code>. A new code is printed each time the chatbot restarts.</p>
   </section>
 
-  <!-- 2. Create the GitHub App -->
-  <section class="card" id="create" hidden>
-    <h2><span class="step">2</span> Create the GitHub App</h2>
-    <p>GitHub will show you the App's settings to confirm. Click <b>Create GitHub App</b> there, and you'll come straight back here.</p>
+  <section class="card solo" id="create" hidden>
+    <ol class="steps"><li class="done">Unlock</li><li class="now-step">Connect GitHub</li><li>Choose repositories</li></ol>
+    <h1>Create your GitHub App</h1>
+    <p>GitHub shows you the App to confirm. Click <b>Create GitHub App</b> there and you'll come straight back.</p>
     <form id="create-form">
       <div class="field">
-        <label>Create it under</label>
-        <div class="radios">
-          <label><input type="radio" name="owner" value="user" checked> My GitHub account</label>
-          <label><input type="radio" name="owner" value="org"> An organization</label>
+        <span class="label" id="owner-label">Create it under</span>
+        <div class="choices" role="radiogroup" aria-labelledby="owner-label">
+          <label class="choice"><input type="radio" name="owner" value="user" checked><span>My GitHub account</span></label>
+          <label class="choice"><input type="radio" name="owner" value="org"><span>An organization</span></label>
         </div>
       </div>
       <div class="field" id="org-field" hidden>
@@ -117,121 +178,155 @@
         <input type="text" id="app-name" maxlength="34" autocomplete="off" spellcheck="false">
         <small>Must be unique on GitHub. Shown on PR comments and the sign-in page.</small>
       </div>
-      <p style="margin-bottom:6px"><b>It asks GitHub for only these permissions:</b></p>
+      <span class="label">It asks GitHub for only these permissions</span>
       <ul class="perms">
-        <li><b>Contents: read</b> clone the code to scan and index it</li>
-        <li><b>Pull requests: write</b> post the review comment</li>
-        <li><b>Commit statuses: write</b> set the <code>jenkins/pr-check</code> pass/fail</li>
-        <li><b>Metadata: read</b> check who may see which repository</li>
+        <li><b>Contents: read</b> Scan and index the code</li>
+        <li><b>Pull requests: write</b> Post the review comment</li>
+        <li><b>Commit statuses: write</b> Set the pass or fail check</li>
+        <li><b>Metadata: read</b> Check who may see which repository</li>
       </ul>
-      <button class="btn dark" type="submit" id="create-btn">Create on GitHub →</button>
-      <div class="inline-error" id="create-error" hidden></div>
+      <div class="note err field" id="create-error" role="alert" hidden></div>
+      <button class="btn dark" type="submit" id="create-btn">Create on GitHub</button>
     </form>
   </section>
 
-  <!-- Sign in (App exists, not signed in) -->
-  <section class="card" id="signin" hidden>
-    <h2>Sign in</h2>
-    <p>Sign in with GitHub to manage this platform.</p>
+  <section class="card solo" id="signin" hidden>
+    <h1>Manage your platform</h1>
+    <p>Choose which repositories are reviewed, set the AI model, and check that everything is running.</p>
     <a class="btn dark" href="/login?next=/admin">Sign in with GitHub</a>
   </section>
 
-  <!-- Signed in but not an admin -->
-  <section class="card" id="not-admin" hidden>
-    <h2>Admins only</h2>
-    <p>You're signed in as <b id="na-user"></b>. Only people with <b>admin</b> rights on a repository the GitHub App is installed on, and whoever created the App, can manage this platform.</p>
-    <a class="btn ghost" href="/">Back to chat</a>
+  <section class="card solo" id="not-admin" hidden>
+    <h1>This page is for admins</h1>
+    <p>You're signed in as <b id="na-user"></b>. Admins are the person who created the GitHub App, and anyone with <b>admin</b> rights on a repository it's installed on.</p>
+    <a class="btn ghost" href="/">Open chat</a>
   </section>
 
-  <!-- Admin view -->
-  <div class="cols">
-  <div>
-  <section class="card" id="repos-card" hidden>
-    <h2>Repositories</h2>
-    <p><b>PR review:</b> Jenkins reviews the repository's pull requests, starting within a minute. It needs no Jenkinsfile.<br>
-    <b>Chatbot:</b> people can ask questions about the code. Only those with access to the repository on GitHub can; for a public one, that's anyone who signs in. Turning it off deletes the chatbot's copy.</p>
-    <p class="muted" id="repos-loading">Loading repositories from GitHub…</p>
-    <div class="inline-error" id="repos-error" hidden></div>
-    <div id="repos-empty" hidden>
-      <p>The App isn't installed on any repository yet.</p>
+  <div id="dashboard" hidden>
+    <section class="card" aria-labelledby="health-title">
+      <div class="head">
+        <h1 id="health-title" aria-live="polite">Checking the platform…</h1>
+        <span class="muted small" id="health-time"></span>
+        <button class="icon-btn" type="button" id="health-refresh">Check again</button>
+      </div>
+      <ul class="parts" id="parts"></ul>
+      <div id="part-notes"></div>
+    </section>
+
+    <div class="cols">
+      <section class="card" id="repos-card">
+        <div class="head">
+          <h2>Repositories</h2>
+          <a class="icon-btn" id="install-link">Add or remove on GitHub</a>
+        </div>
+        <div class="explain">
+          <span><b>PR review</b> checks every pull request and comments on it. The repository needs no setup.</span>
+          <span><b>Chatbot</b> answers questions about the code, for people who can open the repository on GitHub. For a public one, that's anyone who signs in.</span>
+        </div>
+        <input type="text" id="repo-filter" placeholder="Find a repository" aria-label="Find a repository" autocomplete="off" style="margin-top:14px" hidden>
+        <p class="muted" id="repos-loading" style="margin:16px 0 0">Loading repositories from GitHub…</p>
+        <div class="note err" id="repos-error" role="alert" style="margin-top:14px" hidden></div>
+        <p id="repos-empty" style="margin:16px 0 0" hidden>The App isn't installed on any repository yet. Use <b>Add or remove on GitHub</b> to pick some.</p>
+        <fieldset id="repos-set"><ul class="repos" id="repos-body"></ul></fieldset>
+        <p class="muted small" id="env-repos" hidden></p>
+        <div id="sync-status" class="sync" hidden><span id="sync-text"></span><button class="link" id="resync" type="button">Sync Jenkins again</button></div>
+      </section>
+
+      <div class="side">
+        <section class="card" id="llm-card">
+          <div class="head"><h2>AI model</h2><button class="icon-btn" type="button" id="llm-edit" hidden>Change</button></div>
+          <div id="llm-view" hidden>
+            <div class="now" id="llm-now"></div>
+            <div class="muted small" id="llm-where"></div>
+          </div>
+          <form id="llm-form" hidden>
+            <p class="muted small">Writes the AI part of reviews and the chatbot's answers.</p>
+            <div class="field">
+              <span class="label" id="provider-label">Provider</span>
+              <div class="choices" id="llm-providers" role="radiogroup" aria-labelledby="provider-label"></div>
+            </div>
+            <div class="field" id="llm-url-field">
+              <label for="llm-url">API address</label>
+              <input type="text" id="llm-url" autocomplete="off" spellcheck="false">
+              <small id="llm-hint"></small>
+            </div>
+            <div class="field">
+              <label for="llm-model">Model</label>
+              <input type="text" id="llm-model" autocomplete="off" spellcheck="false" required>
+            </div>
+            <div class="field">
+              <label for="llm-key">API key</label>
+              <input type="password" id="llm-key" autocomplete="new-password" spellcheck="false">
+              <small id="llm-key-note"></small>
+            </div>
+            <label class="consent" id="llm-consent-row"><input type="checkbox" id="llm-consent"><span id="llm-consent-text"></span></label>
+            <div class="actions">
+              <button class="btn" type="submit" id="llm-save">Save</button>
+              <button class="btn ghost" type="button" id="llm-test">Test</button>
+              <button class="link muted" type="button" id="llm-cancel">Cancel</button>
+            </div>
+            <p class="muted small" id="llm-source" style="margin:14px 0 0" hidden>These settings come from .env. Once you save here, this page's settings are used instead.</p>
+          </form>
+          <div id="llm-result" class="note" role="status" style="margin-top:14px" hidden></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>GitHub App</h2><a class="icon-btn" id="app-settings" target="_blank" rel="noopener noreferrer">Settings ↗</a></div>
+          <a class="now" id="app-link" target="_blank" rel="noopener noreferrer"></a>
+          <div class="muted small" id="app-owner"></div>
+        </section>
+      </div>
     </div>
-    <table class="repos" id="repos-table" hidden>
-      <thead><tr><th>Repository</th><th>PR review</th><th>Chatbot</th><th>Jenkins</th></tr></thead>
-      <tbody id="repos-body"></tbody>
-    </table>
-    <div class="actions" style="margin-top:14px">
-      <button class="btn" id="save-repos" type="button" disabled>Save changes</button>
-      <a class="btn ghost" id="install-link">Add or remove repositories on GitHub ↗</a>
-      <button class="btn ghost" id="resync" type="button" hidden>Sync Jenkins again</button>
-    </div>
-    <div id="sync-status" class="sync" hidden></div>
-    <p class="muted" id="env-repos" style="margin:12px 0 0;font-size:13px" hidden></p>
-  </section>
-
-  <section class="card" id="llm-card" hidden>
-    <h2>AI model</h2>
-    <p>Writes the AI part of PR reviews and the chatbot's answers. Changes apply to the next question and the next review.</p>
-    <form id="llm-form">
-      <div class="field">
-        <label for="llm-provider">Provider</label>
-        <select id="llm-provider"></select>
-      </div>
-      <div class="field">
-        <label for="llm-url">API address</label>
-        <input type="text" id="llm-url" autocomplete="off" spellcheck="false" required>
-        <small id="llm-hint"></small>
-      </div>
-      <div class="field">
-        <label for="llm-model">Model</label>
-        <input type="text" id="llm-model" autocomplete="off" spellcheck="false" required>
-      </div>
-      <div class="field" id="llm-key-field">
-        <label for="llm-key">API key</label>
-        <input type="password" id="llm-key" autocomplete="new-password" spellcheck="false">
-        <small id="llm-key-note"></small>
-      </div>
-      <label class="consent" id="llm-consent-row"><input type="checkbox" id="llm-consent"><span id="llm-consent-text"></span></label>
-      <div class="actions">
-        <button class="btn" type="submit" id="llm-save">Save</button>
-        <button class="btn ghost" type="button" id="llm-test">Test</button>
-      </div>
-      <div id="llm-result" class="sync" role="status" hidden></div>
-      <p class="muted" id="llm-source" style="margin:12px 0 0;font-size:13px" hidden>These settings come from .env. Once you save here, this page's settings are used instead.</p>
-    </form>
-  </section>
-
-  </div>
-  <div>
-  <section class="card" id="app-card" hidden>
-    <h2><span class="step done">✓</span> GitHub App connected</h2>
-    <dl class="kv">
-      <dt>App</dt><dd><a id="app-link" target="_blank" rel="noopener noreferrer"></a></dd>
-      <dt>Owner</dt><dd id="app-owner"></dd>
-    </dl>
-    <div class="actions">
-      <a class="btn ghost" id="app-settings" target="_blank" rel="noopener noreferrer">App settings on GitHub ↗</a>
-    </div>
-  </section>
-
-  <section class="card" id="health-card" hidden>
-    <h2>Health</h2>
-    <p class="muted" id="health-loading">Checking…</p>
-    <ul class="health" id="health-list"></ul>
-    <button class="btn ghost" type="button" id="health-refresh">Check again</button>
-  </section>
-  </div>
   </div>
 </main>
+
+<div class="savebar" id="savebar" role="region" aria-label="Unsaved changes">
+  <div><b id="save-text" aria-live="polite"></b><small id="save-warning"></small></div>
+  <button class="btn ghost" type="button" id="discard">Discard</button>
+  <button class="btn" type="button" id="save-repos">Save changes</button>
+</div>
+
+<template id="block">
+  <svg viewBox="0 0 96 88" aria-hidden="true">
+    <path class="shade" d="M52 34 104 60 60 88 8 62z"/>
+    <g class="body">
+      <path class="wall" d="M4 26 48 48V80L4 58z"/><path class="dim" d="M4 26 48 48V80L4 58z"/>
+      <path class="wall" d="M92 26 48 48V80L92 58z"/><path class="dim more" d="M92 26 48 48V80L92 58z"/>
+      <path class="roof" d="M48 4 92 26 48 48 4 26z"/>
+      <path class="window" d="M10 38l9 4.5v10L10 48zM23.500 44.700l9 4.500v10l-9-4.500zM37 51.500l7 3.500v10l-7-3.500zM86 38l-9 4.500v10l9-4.500zM72.500 44.700l-9 4.500v10l9-4.500zM59 51.500l-7 3.500v10l7-3.500z"/>
+      <path class="glyph" transform="matrix(1.36 .68 -1.36 .68 48 26) translate(-12 -12)"/>
+    </g>
+  </svg>
+</template>
 
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 
-// Same theme preference as the chat page.
-try {
-  const t = localStorage.getItem("codechat.theme");
-  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
-} catch (_) {}
+// --- theme: same choice as the chat page ---
+const THEMES = ["auto", "light", "dark"];
+let theme = "auto";
+try { theme = localStorage.getItem("codechat.theme") || "auto"; } catch (_) {}
+if (!THEMES.includes(theme)) theme = "auto";
+function applyTheme() {
+  if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme);
+  $("theme").textContent = theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐";
+  $("theme").title = "Theme: " + theme + " (click to change)";
+  $("theme").setAttribute("aria-label", $("theme").title);
+}
+applyTheme();
+$("theme").onclick = () => {
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  try { localStorage.setItem("codechat.theme", theme); } catch (_) {}
+  applyTheme();
+};
 
 const ERRORS = {
   state: "That GitHub confirmation didn't match this browser session. Please try creating the App again.",
@@ -239,14 +334,8 @@ const ERRORS = {
   conversion: "GitHub didn't hand over the new App's keys (the confirmation code may have expired). If the App now exists on GitHub, delete it there, then create it again here.",
 };
 
-function banner(kind, text) {
-  const b = $("banner");
-  b.className = "banner " + kind;
-  b.textContent = text;
-  b.hidden = false;
-}
-
-function showError(id, text) { const e = $(id); e.textContent = text; e.hidden = !text; }
+function note(id, kind, text) { const n = $(id); n.className = "note " + kind; n.textContent = text; n.hidden = !text; }
+function showError(id, text) { $(id).textContent = text; $(id).hidden = !text; }
 
 async function postJSON(url, body) {
   const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -256,50 +345,122 @@ async function postJSON(url, body) {
   return data;
 }
 
-function show(ids) {
-  for (const id of ["unlock", "create", "signin", "not-admin", "app-card", "repos-card", "llm-card", "health-card"]) $(id).hidden = !ids.includes(id);
+async function getJSON(url) {
+  const resp = await fetch(url);
+  let data = {};
+  try { data = await resp.json(); } catch (_) {}
+  if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + resp.status + ")");
+  return data;
 }
 
-function defaultAppName() {
-  const rand = Math.random().toString(36).slice(2, 7);
-  return "AiVertical-" + rand;
+function show(id) {
+  for (const s of ["unlock", "create", "signin", "not-admin", "dashboard"]) $(s).hidden = s !== id;
+}
+
+function showCreate() {
+  show("create");
+  if (!$("app-name").value) $("app-name").value = "AiVertical-" + Math.random().toString(36).slice(2, 7);
 }
 
 async function load() {
   const params = new URLSearchParams(location.search);
-  if (params.get("error") && ERRORS[params.get("error")]) banner("err", ERRORS[params.get("error")]);
-  else if (params.get("installed")) banner("ok", "App installed. GitHub saved your repository selection.");
+  if (ERRORS[params.get("error")]) note("banner", "err", ERRORS[params.get("error")]);
+  else if (params.get("installed")) note("banner", "ok", "GitHub saved your repository selection. Switch on what you want for each one below.");
   if (params.toString()) history.replaceState(null, "", "/admin");
 
-  const resp = await fetch("/admin/api/status");
-  const s = await resp.json();
+  const s = await getJSON("/admin/api/status");
   $("loading").hidden = true;
-
   if (s.user) {
     $("user").hidden = false;
     $("username").textContent = s.user;
     $("avatar").src = "https://github.com/" + encodeURIComponent(s.user) + ".png?size=64";
   }
+  $("to-chat").hidden = s.setup_needed;
+  if (s.setup_needed) return s.setup_unlocked ? showCreate() : show("unlock");
+  if (!s.user) return show("signin");
+  if (!s.is_admin) { $("na-user").textContent = s.user; return show("not-admin"); }
 
-  if (s.setup_needed) {
-    show(s.setup_unlocked ? ["create"] : ["unlock"]);
-    if (!$("app-name").value) $("app-name").value = defaultAppName();
-    return;
-  }
-  if (!s.user) return show(["signin"]);
-  if (!s.is_admin) { $("na-user").textContent = s.user; return show(["not-admin"]); }
-
-  const app = s.app;
-  $("app-link").textContent = app.name;
-  $("app-link").href = app.html_url;
-  $("app-owner").textContent = app.owner + (app.owner_type === "Organization" ? " (organization)" : "");
-  $("app-settings").href = app.settings_url;
-  $("install-link").href = app.install_url;
-  show(["app-card", "repos-card", "llm-card", "health-card"]);
+  $("app-link").textContent = s.app.name;
+  $("app-link").href = s.app.html_url;
+  $("app-owner").textContent = "Owned by " + s.app.owner + (s.app.owner_type === "Organization" ? " (organization)" : "");
+  $("app-settings").href = s.app.settings_url;
+  $("install-link").href = s.app.install_url;
+  show("dashboard");
   loadRepos();
   loadLLM();
   loadHealth();
 }
+
+// --- platform status ---
+
+// Drawn on each block's roof, in a 24 x 24 box.
+const GLYPHS = {
+  "GitHub App": "M7 5v14M7 15c0-5 10-2 10-8M17 7V5M7 5h.01M7 19h.01",
+  "Sign-in": "M12 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7M5 20c0-8 14-8 14 0",
+  "Jenkins": "M4 7l2 2 3-4M4 16l2 2 3-4M13 7h7M13 17h7",
+  "AI model": "M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200z",
+  "Search database": "M5 6c0-3 14-3 14 0s-14 3-14 0v12c0 3 14 3 14 0V6M5 12c0 3 14 3 14 0",
+  "Chatbot index": "M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13M15.500 15.500L20 20",
+};
+const WORDS = { ok: "Working", warn: "Needs attention", error: "Problem" };
+const FIXES = {
+  "GitHub App": ["Choose repositories", () => { location.href = $("install-link").href; }],
+  "Sign-in": ["Open App settings", () => window.open($("app-settings").href, "_blank", "noopener")],
+  "Jenkins": ["Go to Repositories", () => $("repos-card").scrollIntoView({ behavior: "smooth" })],
+  "AI model": ["Change AI model", () => { editLLM(true); $("llm-card").scrollIntoView({ behavior: "smooth", block: "center" }); }],
+};
+let checks = null;    // the last answer
+let selected = null;  // the part whose details are shown
+let checking = false;
+
+function renderParts() {
+  const list = checks || Object.keys(GLYPHS).map((name) => ({ name, state: "", detail: "" }));
+  const focused = document.activeElement && document.activeElement.dataset.part;
+  $("parts").replaceChildren(...list.map((c) => {
+    const svg = $("block").content.cloneNode(true);
+    svg.querySelector(".glyph").setAttribute("d", GLYPHS[c.name] || "M12 5v14M5 12h14");
+    const button = el("button", { type: "button", className: "part " + c.state, disabled: !checks },
+      svg, el("b", { textContent: c.name }), el("small", { textContent: WORDS[c.state] || "Checking…" }));
+    button.dataset.part = c.name;
+    button.setAttribute("aria-pressed", String(selected === c.name));
+    button.onclick = () => { selected = selected === c.name ? null : c.name; renderParts(); };
+    return el("li", {}, button);
+  }));
+  if (focused) for (const b of $("parts").querySelectorAll("button")) if (b.dataset.part === focused) b.focus();
+
+  // Problems always show; a working part's details show when it's picked.
+  const shown = list.filter((c) => c.state === "error").concat(list.filter((c) => c.state === "warn"));
+  const picked = list.find((c) => c.name === selected && c.state === "ok");
+  if (picked) shown.push(picked);
+  $("part-notes").replaceChildren(...shown.map((c) => {
+    const row = el("div", { className: "note " + (c.state === "ok" ? "plain" : c.state) }, el("span", {}, el("b", { textContent: c.name + ": " }), c.detail));
+    if (c.state !== "ok" && FIXES[c.name]) row.append(el("button", { type: "button", className: "link", textContent: FIXES[c.name][0], onclick: FIXES[c.name][1] }));
+    return row;
+  }));
+}
+
+async function loadHealth() {
+  if (checking) return;
+  checking = true;
+  $("health-refresh").disabled = true;
+  $("health-refresh").textContent = "Checking…";
+  try {
+    checks = (await getJSON("/admin/api/health")).checks;
+    const bad = checks.filter((c) => c.state !== "ok").length;
+    $("health-title").textContent = bad ? plural(bad, "part needs", "parts need") + " attention" : "Everything is running";
+    $("health-time").textContent = "Checked at " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch (_) {
+    checks = null;
+    $("health-title").textContent = "The check didn't work";
+    $("health-time").textContent = "Is the chatbot running?";
+  }
+  renderParts();
+  checking = false;
+  $("health-refresh").disabled = false;
+  $("health-refresh").textContent = "Check again";
+}
+renderParts();
+$("health-refresh").onclick = loadHealth;
 
 // --- repositories ---
 
@@ -307,19 +468,20 @@ const FLAGS = { review: "PR review", chat: "Chatbot" };
 let saved = {};    // repo -> {review, chat} as last saved
 let current = {};  // repo -> {review, chat} as shown
 let indexTimer = null;
+let saving = false;
 
-const isChanged = (repo) => Object.keys(FLAGS).some((f) => current[repo][f] !== saved[repo][f]);
+const changesOf = (repo) => Object.keys(FLAGS).filter((f) => current[repo][f] !== saved[repo][f]);
+const isBusy = (status) => Boolean(status) && (status.state === "queued" || status.state === "indexing");
 
 function renderIndex(box, status) {
-  box.className = "index" + (status && status.state === "failed" ? " failed" : "");
+  box.className = !status ? "" : isBusy(status) ? "busy" : status.state === "failed" ? "failed" : "";
   if (!status) box.textContent = "";
-  else if (status.state === "queued") box.textContent = "Waiting to index…";
-  else if (status.state === "indexing") box.textContent = "Indexing…";
-  else if (status.state === "ready") box.textContent = "Ready · " + status.files + " files";
-  else box.textContent = "Indexing failed. See the chatbot's log.";
+  else if (status.state === "queued") box.textContent = "Waiting to be read";
+  else if (status.state === "indexing") box.textContent = "Reading the code";
+  else if (status.state === "ready") box.textContent = "Chatbot knows " + plural(status.files, "file");
+  else box.textContent = "Reading the code failed. See the chatbot's log.";
+  box.hidden = !status;
 }
-
-const isBusy = (status) => Boolean(status) && (status.state === "queued" || status.state === "indexing");
 
 // Updates only the status text, so switches changed but not saved stay as they are.
 function watchIndex(busy) {
@@ -334,6 +496,7 @@ function watchIndex(busy) {
         const index = (await resp.json()).index;
         for (const box of document.querySelectorAll("[data-index]")) renderIndex(box, index[box.dataset.index]);
         again = Object.values(index).some(isBusy);
+        if (!again) loadHealth();
       }
     } catch (_) {}
     watchIndex(again);
@@ -341,17 +504,12 @@ function watchIndex(busy) {
 }
 
 function makeSwitch(repo, flag) {
-  const label = document.createElement("label");
-  label.className = "switch";
-  const input = document.createElement("input");
-  input.type = "checkbox"; input.checked = repo[flag];
+  const input = el("input", { type: "checkbox", checked: repo[flag] });
+  input.setAttribute("role", "switch");
   input.setAttribute("aria-label", FLAGS[flag] + " for " + repo.id);
-  input.addEventListener("change", () => { current[repo.id][flag] = input.checked; updateDirty(); });
-  if (flag === "chat" && repo.chat_locked) {
-    input.disabled = true;
-    label.title = "Set by REPOS in .env";
-  }
-  label.append(input, document.createElement("span"));
+  input.onchange = () => { current[repo.id][flag] = input.checked; updateDirty(); };
+  const label = el("label", { className: "switch" }, input, el("span", { className: "track" }), el("span", { textContent: FLAGS[flag] }));
+  if (flag === "chat" && repo.chat_locked) { input.disabled = true; label.title = "Always on: set by REPOS in .env"; }
   return label;
 }
 
@@ -359,78 +517,52 @@ function timeAgo(seconds) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - seconds));
   if (s < 60) return "just now";
   if (s < 3600) return Math.round(s / 60) + " min ago";
-  return new Date(seconds * 1000).toLocaleString();
+  return new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
 function renderSync(sync) {
-  const box = $("sync-status");
-  if (!sync) { box.hidden = true; $("resync").hidden = true; return; }
-  box.hidden = false;
-  box.className = "sync " + (sync.ok ? "ok" : "err");
-  let text = (sync.ok ? "✓ " : "⚠ ") + sync.message + " (" + timeAgo(sync.at) + ")";
-  const r = sync.result;
-  if (sync.ok && r) {
-    const parts = [];
-    if (r.created.length) parts.push("created " + r.created.length + " job(s)");
-    if (r.deleted.length) parts.push("removed " + r.deleted.length);
-    if (parts.length) text += ": " + parts.join(", ") + ".";
-  }
-  box.textContent = text;
-  $("resync").hidden = false;
+  $("sync-status").hidden = !sync;
+  if (!sync) return;
+  $("sync-status").className = "sync" + (sync.ok ? "" : " err");
+  $("sync-text").textContent = sync.message.replace(/[.\s]*$/, ".") + (sync.ok ? " Synced " : " Tried ") + timeAgo(sync.at) + ".";
 }
 
 function updateDirty() {
-  const dirty = Object.keys(current).some(isChanged);
-  $("save-repos").disabled = !dirty;
-  for (const tag of document.querySelectorAll("[data-changed]")) {
-    tag.hidden = !isChanged(tag.dataset.changed);
+  let count = 0;
+  const dropped = [];
+  for (const repo of Object.keys(current)) {
+    const changed = changesOf(repo);
+    count += changed.length;
+    if (changed.includes("chat") && !current[repo].chat) dropped.push(repo);
   }
+  for (const row of $("repos-body").children) row.classList.toggle("changed", changesOf(row.dataset.repo).length > 0);
+  $("savebar").classList.toggle("open", count > 0);
+  if (count) $("save-text").textContent = plural(count, "change") + " not saved";
+  $("save-warning").textContent = dropped.length ? "This deletes the chatbot's copy of " + dropped.join(", ") + "." : "";
 }
 
 function renderRepos(data) {
   $("repos-loading").hidden = true;
-  const body = $("repos-body");
-  body.replaceChildren();
   saved = {}; current = {};
-  for (const repo of data.repos) {
+  $("repos-body").replaceChildren(...data.repos.map((repo) => {
     saved[repo.id] = { review: repo.review, chat: repo.chat };
     current[repo.id] = { ...saved[repo.id] };
-    const tr = document.createElement("tr");
-
-    const name = document.createElement("td");
-    name.className = "repo";
-    const link = document.createElement("a");
-    link.href = "https://github.com/" + repo.id;
-    link.target = "_blank"; link.rel = "noopener noreferrer";
-    link.textContent = repo.id;
-    const changed = document.createElement("span");
-    changed.className = "changed"; changed.textContent = "unsaved"; changed.hidden = true;
-    changed.dataset.changed = repo.id;
-    name.append(link, changed);
-
-    const review = document.createElement("td");
-    review.append(makeSwitch(repo, "review"));
-
-    const chat = document.createElement("td");
-    const index = document.createElement("span");
+    const [owner, name] = repo.id.split("/");
+    const index = el("span");
     index.dataset.index = repo.id;
     renderIndex(index, repo.index);
-    chat.append(makeSwitch(repo, "chat"), index);
-
-    const job = document.createElement("td");
-    if (repo.job_url) {
-      const a = document.createElement("a");
-      a.href = repo.job_url; a.target = "_blank"; a.rel = "noopener noreferrer";
-      a.textContent = "Builds ↗";
-      job.append(a);
-    } else {
-      job.className = "muted"; job.textContent = "—";
-    }
-    tr.append(name, review, chat, job);
-    body.append(tr);
-  }
-  $("repos-table").hidden = data.repos.length === 0;
-  $("repos-empty").hidden = data.repos.length !== 0;
+    const meta = el("div", { className: "meta" }, index);
+    if (repo.job_url) meta.append(el("a", { href: repo.job_url, target: "_blank", rel: "noopener noreferrer", textContent: "Review builds ↗" }));
+    const row = el("li", { className: "repo" },
+      el("div", { className: "repo-name" }, el("span", { className: "muted", textContent: owner }),
+        el("a", { href: "https://github.com/" + repo.id, target: "_blank", rel: "noopener noreferrer", textContent: name }), meta),
+      makeSwitch(repo, "review"), makeSwitch(repo, "chat"));
+    row.dataset.repo = repo.id;
+    return row;
+  }));
+  $("repos-empty").hidden = data.repos.length > 0;
+  $("repo-filter").hidden = data.repos.length < 8;
+  filterRepos();
   $("env-repos").hidden = data.env_repos.length === 0;
   $("env-repos").textContent = "The chatbot also covers " + data.env_repos.join(", ") + ", set by REPOS in .env.";
   renderSync(data.last_sync);
@@ -438,183 +570,182 @@ function renderRepos(data) {
   watchIndex(data.repos.some((r) => isBusy(r.index)));
 }
 
+function filterRepos() {
+  const q = $("repo-filter").hidden ? "" : $("repo-filter").value.trim().toLowerCase();
+  for (const row of $("repos-body").children) row.hidden = !row.dataset.repo.includes(q);
+}
+$("repo-filter").oninput = filterRepos;
+
 async function loadRepos() {
-  showError("repos-error", "");
-  try {
-    const resp = await fetch("/admin/api/repos");
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || "Couldn't load repositories");
-    renderRepos(data);
-  } catch (err) {
-    $("repos-loading").hidden = true;
-    showError("repos-error", err.message);
-  }
+  try { renderRepos(await getJSON("/admin/api/repos")); }
+  catch (err) { $("repos-loading").hidden = true; showError("repos-error", err.message); }
 }
 
-async function withBusy(button, label, work) {
+async function reposAction(button, label, work) {
+  if (saving) return;
+  saving = true;
   const old = button.textContent;
-  button.disabled = true; button.textContent = label;
-  try { renderRepos(await work()); }
-  catch (err) { showError("repos-error", err.message); }
-  finally { button.textContent = old; updateDirty(); if (button.id === "resync") button.disabled = false; }
+  showError("repos-error", "");
+  button.textContent = label;
+  // The answer redraws the list, so nothing may change while waiting for it.
+  for (const b of ["repos-set", "save-repos", "discard", "resync"]) $(b).disabled = true;
+  try { renderRepos(await work()); loadHealth(); }
+  catch (err) { showError("repos-error", err.message); $("repos-error").scrollIntoView({ block: "center" }); }
+  finally {
+    saving = false;
+    button.textContent = old;
+    for (const b of ["repos-set", "save-repos", "discard", "resync"]) $(b).disabled = false;
+  }
 }
 
-$("save-repos").addEventListener("click", () => {
-  showError("repos-error", "");
-  const changes = {};
-  for (const r of Object.keys(current)) {
-    for (const f of Object.keys(FLAGS)) {
-      if (current[r][f] !== saved[r][f]) (changes[r] = changes[r] || {})[f] = current[r][f];
-    }
+$("save-repos").onclick = () => reposAction($("save-repos"), "Saving…", () => {
+  const repos = {};
+  for (const r of Object.keys(current)) for (const f of changesOf(r)) (repos[r] = repos[r] || {})[f] = current[r][f];
+  return postJSON("/admin/api/repos", { repos });
+});
+$("discard").onclick = () => {
+  for (const row of $("repos-body").children) {
+    const boxes = row.querySelectorAll("input");
+    Object.keys(FLAGS).forEach((f, i) => { boxes[i].checked = current[row.dataset.repo][f] = saved[row.dataset.repo][f]; });
   }
-  withBusy($("save-repos"), "Saving…", () => postJSON("/admin/api/repos", { repos: changes }));
-});
-
-$("resync").addEventListener("click", () => {
-  showError("repos-error", "");
-  withBusy($("resync"), "Syncing…", () => postJSON("/admin/api/sync", {}));
-});
+  updateDirty();
+};
+$("resync").onclick = () => {
+  if ($("savebar").classList.contains("open")) return showError("repos-error", "Save or discard your changes first.");
+  reposAction($("resync"), "Syncing…", () => postJSON("/admin/api/sync", {}));
+};
+addEventListener("beforeunload", (e) => { if ($("savebar").classList.contains("open")) e.preventDefault(); });
 
 // --- AI model ---
 
 const PROVIDERS = {
-  groq: { name: "Groq (free plan available)", url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", hint: "Create a key at console.groq.com." },
-  openai: { name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o", hint: "Create a key at platform.openai.com." },
-  ollama: { name: "Ollama on this server", url: "http://host.docker.internal:11434/v1", model: "", local: true, hint: "Code stays on this server. Use a model you have pulled with ollama pull." },
-  custom: { name: "Other (OpenAI-compatible)", url: "", model: "", hint: "The address usually ends in /v1." },
+  groq: { name: "Groq", about: "Free plan available", url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", keys: "Create one at console.groq.com. " },
+  openai: { name: "OpenAI", about: "Paid", url: "https://api.openai.com/v1", model: "gpt-4o", keys: "Create one at platform.openai.com. " },
+  ollama: { name: "Ollama", about: "Code stays on this server", url: "http://host.docker.internal:11434/v1", model: "", local: true, hint: "Use a model you have pulled with ollama pull." },
+  custom: { name: "Other", about: "OpenAI-compatible", url: "", model: "", hint: "The address usually ends in /v1." },
 };
 let llmSaved = null;
 
-for (const [id, p] of Object.entries(PROVIDERS)) $("llm-provider").append(new Option(p.name, id));
-
+for (const [id, p] of Object.entries(PROVIDERS)) {
+  const input = el("input", { type: "radio", name: "provider", value: id });
+  input.onchange = () => {
+    $("llm-url").value = p.url;
+    $("llm-model").value = p.model;
+    $("llm-key").value = "";
+    $("llm-consent").checked = false;
+    updateLLMForm();
+  };
+  $("llm-providers").append(el("label", { className: "choice" }, input, el("span", {}, p.name, el("small", { textContent: p.about }))));
+}
+const providerId = () => (document.querySelector('input[name="provider"]:checked') || { value: "custom" }).value;
 const hostOf = (url) => { try { return new URL(url).host; } catch (_) { return ""; } };
 
 function updateLLMForm() {
   $("llm-result").hidden = true;  // it was about the previous settings
-  const provider = PROVIDERS[$("llm-provider").value];
+  const id = providerId(), provider = PROVIDERS[id];
   const where = hostOf($("llm-url").value.trim());
-  $("llm-hint").textContent = provider.hint;
+  $("llm-url-field").hidden = id === "groq" || id === "openai";
+  $("llm-hint").textContent = provider.hint || "";
   $("llm-consent-row").hidden = Boolean(provider.local);
   $("llm-consent-text").textContent = "Send code from reviewed pull requests, and code that matches chatbot questions, to "
-    + (where || "this provider") + ". Applies to every repository on this platform.";
+    + (where || "this provider") + ". Applies to every repository here.";
   const keep = llmSaved && llmSaved.has_key && where && hostOf(llmSaved.base_url) === where;
   $("llm-key").placeholder = keep ? "Saved" : "";
-  $("llm-key-note").textContent = keep ? "Leave blank to keep the saved key." : (provider.local ? "Not needed for Ollama." : "Stored encrypted, and never shown again.");
+  $("llm-key-note").textContent = keep ? "Leave blank to keep the saved key." : provider.local ? "Not needed for Ollama." : (provider.keys || "") + "Stored encrypted, and never shown again.";
 }
 
-function renderLLM(view) {
-  llmSaved = view;
-  const known = Object.keys(PROVIDERS).find((id) => PROVIDERS[id].url && PROVIDERS[id].url === view.base_url);
-  $("llm-provider").value = known || (view.base_url ? "custom" : "groq");
-  $("llm-url").value = view.base_url || PROVIDERS.groq.url;
-  $("llm-model").value = view.model || (view.base_url ? "" : PROVIDERS.groq.model);
-  $("llm-key").value = "";
-  $("llm-consent").checked = view.allow_cloud;
-  $("llm-source").hidden = view.source !== "env";
-  updateLLMForm();
+function editLLM(open) {
+  if (!llmSaved) return;
+  const v = llmSaved, configured = Boolean(v.base_url && v.model);
+  if (open) {
+    const known = Object.keys(PROVIDERS).find((id) => PROVIDERS[id].url && PROVIDERS[id].url === v.base_url);
+    const pick = known || (v.base_url ? "custom" : "groq");
+    for (const r of document.querySelectorAll('input[name="provider"]')) r.checked = r.value === pick;
+    $("llm-url").value = v.base_url || PROVIDERS.groq.url;
+    $("llm-model").value = v.model || (v.base_url ? "" : PROVIDERS.groq.model);
+    $("llm-key").value = "";
+    $("llm-consent").checked = v.allow_cloud;
+    updateLLMForm();
+  }
+  $("llm-now").textContent = v.model;
+  $("llm-where").textContent = "on " + hostOf(v.base_url) + (v.has_key ? ", API key saved" : "") + (v.source === "env" ? ", set in .env" : "");
+  $("llm-source").hidden = v.source !== "env";
+  $("llm-form").hidden = !open;
+  $("llm-view").hidden = $("llm-edit").hidden = open;
+  $("llm-cancel").hidden = !configured;
 }
 
-function llmResult(ok, text) {
-  const box = $("llm-result");
-  box.className = "sync " + (ok ? "ok" : "err");
-  box.textContent = (ok ? "✓ " : "⚠ ") + text;
-  box.hidden = false;
-}
+const llmResult = (ok, text) => note("llm-result", ok ? "ok" : "err", text);
 
 async function loadLLM() {
   try {
-    const resp = await fetch("/admin/api/llm");
-    if (!resp.ok) throw new Error();
-    renderLLM(await resp.json());
+    llmSaved = await getJSON("/admin/api/llm");
+    editLLM(!(llmSaved.base_url && llmSaved.model));
   } catch (_) { llmResult(false, "Couldn't load the AI settings. Reload the page."); }
 }
 
 async function llmAction(button, label, work) {
-  const old = button.textContent;
-  $("llm-save").disabled = $("llm-test").disabled = true;
+  if (!$("llm-form").reportValidity()) return;
+  const old = button.textContent, buttons = ["llm-save", "llm-test", "llm-cancel"];
+  for (const b of buttons) $(b).disabled = true;
   button.textContent = label;
   $("llm-result").hidden = true;
   try { await work({ base_url: $("llm-url").value, model: $("llm-model").value, api_key: $("llm-key").value, allow_cloud: $("llm-consent").checked }); }
   catch (err) { llmResult(false, err.message); }
-  finally { button.textContent = old; $("llm-save").disabled = $("llm-test").disabled = false; }
+  finally { button.textContent = old; for (const b of buttons) $(b).disabled = false; }
 }
 
-$("llm-provider").addEventListener("change", () => {
-  const p = PROVIDERS[$("llm-provider").value];
-  $("llm-url").value = p.url;
-  $("llm-model").value = p.model;
-  $("llm-key").value = "";
-  $("llm-consent").checked = false;
-  updateLLMForm();
+$("llm-edit").onclick = () => { editLLM(true); $("llm-providers").querySelector("input:checked").focus(); };
+$("llm-cancel").onclick = () => { editLLM(false); $("llm-result").hidden = true; $("llm-edit").focus(); };
+$("llm-url").oninput = () => { $("llm-consent").checked = false; updateLLMForm(); };
+$("llm-test").onclick = () => llmAction($("llm-test"), "Testing…", async (body) => {
+  const r = await postJSON("/admin/api/llm/test", body);
+  llmResult(r.ok, r.message);
 });
-$("llm-url").addEventListener("input", () => { $("llm-consent").checked = false; updateLLMForm(); });
-
-$("llm-test").addEventListener("click", () => {
-  if (!$("llm-form").reportValidity()) return;
-  llmAction($("llm-test"), "Testing…", async (body) => {
-    const r = await postJSON("/admin/api/llm/test", body);
-    llmResult(r.ok, r.message);
-  });
-});
-
-$("llm-form").addEventListener("submit", (e) => {
+$("llm-form").onsubmit = (e) => {
   e.preventDefault();
   llmAction($("llm-save"), "Saving…", async (body) => {
     const r = await postJSON("/admin/api/llm", body);
-    renderLLM(r.llm);
+    llmSaved = r.llm;
+    editLLM(false);
     renderSync(r.last_sync);
-    if (r.last_sync.ok) llmResult(true, "Saved. The chatbot and Jenkins use it from now on.");
+    if (r.last_sync.ok) llmResult(true, "Saved. Used from the next question and the next review.");
     else llmResult(false, "Saved for the chatbot, but Jenkins didn't get it: " + r.last_sync.message);
     loadHealth();
   });
-});
+};
 
-// --- health ---
+// --- first-time setup ---
 
-const HEALTH_ICONS = { ok: "✓", warn: "!", error: "✕" };
-const HEALTH_WORDS = { ok: "Working", warn: "Needs attention", error: "Problem" };
-
-async function loadHealth() {
-  $("health-refresh").disabled = true;
-  $("health-loading").textContent = "Checking…";
-  $("health-loading").hidden = false;
-  try {
-    const resp = await fetch("/admin/api/health");
-    if (!resp.ok) throw new Error();
-    const rows = (await resp.json()).checks.map((c) => {
-      const li = document.createElement("li");
-      const icon = document.createElement("b");
-      icon.className = c.state; icon.textContent = HEALTH_ICONS[c.state];
-      icon.setAttribute("role", "img"); icon.setAttribute("aria-label", HEALTH_WORDS[c.state]);
-      const name = document.createElement("span");
-      name.textContent = c.name;
-      const detail = document.createElement("span");
-      detail.className = "detail"; detail.textContent = c.detail;
-      li.append(icon, name, detail);
-      return li;
-    });
-    $("health-list").replaceChildren(...rows);
-    $("health-loading").hidden = true;
-  } catch (_) { $("health-loading").textContent = "The health check failed. Is the chatbot running?"; }
-  finally { $("health-refresh").disabled = false; }
+const COMMANDS = {
+  sh: 'docker compose logs chatbot | grep "Admin setup code"',
+  ps: 'docker compose logs chatbot | Select-String "Admin setup code"',
+};
+function pickShell(shell) {
+  $("cmd").textContent = COMMANDS[shell];
+  for (const b of $("shells").querySelectorAll("[data-shell]")) b.setAttribute("aria-pressed", String(b.dataset.shell === shell));
 }
+for (const b of $("shells").querySelectorAll("[data-shell]")) b.onclick = () => pickShell(b.dataset.shell);
+pickShell(navigator.userAgent.includes("Windows") ? "ps" : "sh");
+$("copy-cmd").onclick = async () => {
+  try { await navigator.clipboard.writeText($("cmd").textContent); $("copy-cmd").textContent = "Copied"; }
+  catch (_) { getSelection().selectAllChildren($("cmd")); $("copy-cmd").textContent = "Press Ctrl+C"; }  // no clipboard without HTTPS
+  setTimeout(() => { $("copy-cmd").textContent = "Copy command"; }, 2000);
+};
 
-$("health-refresh").addEventListener("click", loadHealth);
-
-$("unlock-form").addEventListener("submit", async (e) => {
+$("unlock-form").onsubmit = async (e) => {
   e.preventDefault();
   showError("unlock-error", "");
   try {
     await postJSON("/admin/api/setup-code", { code: $("setup-code").value });
-    show(["create"]);
-    if (!$("app-name").value) $("app-name").value = defaultAppName();
+    showCreate();
   } catch (err) {
     showError("unlock-error", err.message === "wrong setup code" ? "That code isn't right. Copy it again from the log (it changes on every restart)." : err.message);
   }
-});
+};
 
 for (const r of document.querySelectorAll('input[name="owner"]')) {
-  r.addEventListener("change", () => { $("org-field").hidden = r.value !== "org" || !r.checked; });
+  r.onchange = () => { $("org-field").hidden = r.value !== "org"; };
 }
 
 $("create-form").addEventListener("submit", async (e) => {
@@ -639,7 +770,7 @@ $("create-form").addEventListener("submit", async (e) => {
   }
 });
 
-load().catch(() => { $("loading").textContent = "Couldn't load the admin status. Is the chatbot running?"; });
+load().catch(() => { $("loading").hidden = false; $("loading").textContent = "Couldn't load the admin status. Is the chatbot running?"; });
 </script>
 </body>
 </html>
