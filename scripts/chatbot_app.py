@@ -31,6 +31,9 @@ from scripts.chatbot_auth import authorize_url, is_valid_username
 
 log = logging.getLogger("chatbot")
 
+# Served at /static/<name>. "no-cache" = ask every time, so a page never runs
+# with an older version of its script after an update.
+STATIC_FILES = {"theme.css": "text/css", "city.js": "text/javascript"}
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot", "static")
 SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
 SEARCH_LIMIT = 8
@@ -73,6 +76,7 @@ class Services:
     llm_stream: Optional[Callable] = None
     # Repos open to questions right now; None = Settings.repos, fixed.
     configured_repos: Optional[Callable[[], set]] = None
+    repo_files: Optional[Callable[[str], dict]] = None  # repo_id -> chatbot_clone.list_files()
 
 
 class AskRequest(BaseModel):
@@ -124,6 +128,13 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
     def index():
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
+    @app.get("/static/{name}")
+    def static_file(name: str):
+        if name not in STATIC_FILES:
+            raise HTTPException(status_code=404)
+        return FileResponse(os.path.join(STATIC_DIR, name), media_type=STATIC_FILES[name],
+                            headers={"Cache-Control": "no-cache"})
+
     @app.get("/login")
     def login(request: Request, next: str = "/"):
         if admin is not None:
@@ -167,6 +178,13 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
     def me(request: Request):
         user = _current_user(request)
         return {"user": user, "repos": sorted(user_repos(user))}
+
+    @app.get("/api/files")
+    def files(repo_id: str, request: Request):
+        repo_id = repo_id.strip().lower()
+        if repo_id not in user_repos(_current_user(request)):
+            raise HTTPException(status_code=403, detail="no access to this repository")
+        return services.repo_files(repo_id) if services.repo_files else {"files": [], "total": 0}
 
     def prepare(body: AskRequest, request: Request) -> dict:
         """Login, input and per-repo access checks, then retrieval - shared

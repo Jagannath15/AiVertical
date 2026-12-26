@@ -56,7 +56,7 @@ def build_services(settings: Settings, admin=None, env=os.environ):
     GitHub App; repos in REPOS keep using CHATBOT_CLONE_TOKEN."""
     from qdrant_client import QdrantClient
 
-    from scripts.chatbot_clone import head_commit
+    from scripts.chatbot_clone import head_commit, list_files
     from scripts.chatbot_embed import embed_texts
     from scripts.chatbot_graph import query_repo_graph
     from scripts.chatbot_index_jobs import IndexJobs
@@ -118,6 +118,7 @@ def build_services(settings: Settings, admin=None, env=os.environ):
             repo_id, graph_dir, kind, ident, repo_path=clone_dir_for(repo_id)),
         reindex=jobs.enqueue,
         configured_repos=configured_repos,
+        repo_files=lambda repo_id: list_files(clone_dir_for(repo_id)),
     ), jobs
 
 

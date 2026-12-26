@@ -4,6 +4,16 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — The chat page draws the repository as a 3D map
+
+**Context:** The chat page worked but looked plain, and a list of source files says little about where an answer sits in the code.
+
+**Decision:** Each file is a block, grouped by folder and sized by its length, and the files an answer used light up. It is drawn with plain WebGL 2 in `chatbot/static/city.js`: no library, no build step and nothing loaded from other servers. Both pages share `theme.css`. File names and sizes come from `/api/files`, which does the same access check as a question. Signed-out visitors see an invented repository. Only two named files are served under `/static`.
+
+**Trade-offs:** About 450 lines of graphics code to maintain. Only the 800 largest files are drawn. Without WebGL 2 the map is left out and everything else works; on small screens it shows only before the first question. With "reduce motion" set, it doesn't move by itself.
+
+---
+
 ## 2026-12-26 — Any GitHub account can sign in; strangers' App installs don't count
 
 **Context:** Once the GitHub App existed, sign-in went through it. The App was created private, and GitHub shows a 404 to everyone but the owner of a private App, so nobody else could sign in. Making it public was not safe by itself: anyone can install a public App on a repo of their own, and an admin of an installed repo is an admin of this platform.
