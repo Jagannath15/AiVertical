@@ -47,8 +47,8 @@
   .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
   .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; background: var(--swatch); }
 
-  #log-wrap { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
-  #log { max-width: 860px; margin: 0 auto; padding: 26px 20px 10px; display: flex; flex-direction: column; gap: 20px; }
+  #log-wrap { flex: 1; overflow-y: auto; }
+  #log { max-width: 820px; margin: 0 auto; padding: 26px 20px 10px; display: flex; flex-direction: column; gap: 20px; }
   .empty #log { min-height: 100%; justify-content: center; }
 
   .welcome h1 { margin: 0 0 8px; font-size: clamp(26px, 2.6vw, 38px); }
@@ -105,6 +105,7 @@
   .chip:hover { transform: translateY(-2px); text-decoration: underline; }
   .actions { display: flex; gap: 4px; margin-top: 7px; }
   .actions button { border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 4px 9px; border-radius: 6px; }
+  .more { border: 0; background: none; color: var(--muted); font-size: 13px; padding: 4px 6px; text-decoration: underline; }
   .actions button:hover { background: var(--code-bg); color: var(--fg); }
   .status { font-size: 13px; color: var(--muted); margin-top: 8px; }
 
@@ -121,7 +122,7 @@
   @media (max-width: 1079px) {
     #chat, #chat.empty { display: flex; flex-direction: column; }
     #map { display: none; }
-    #chat.empty:not(.no-map) #map { display: flex; order: -1; flex: 0 0 34vh; border: 0; border-bottom: 1px solid var(--line); }
+    #chat:not(.no-map) #map { display: flex; order: -1; flex: 0 0 34vh; border: 0; border-bottom: 1px solid var(--line); }
     .map-note .legend { display: none; }
     .empty #log { justify-content: flex-start; }
   }
@@ -136,7 +137,7 @@
     .controls { width: 100%; order: 3; flex-wrap: nowrap; }
     .select { flex: 1; min-width: 0; max-width: none; }
     .seg button { padding: 3px 9px; }
-    #new-chat span { display: none; }
+    #new-chat span, #map-toggle span { display: none; }
     .row.you .bubble { max-width: 90%; }
     .row.bot .mark { display: none; }
     #log { padding: 18px 12px 8px; }
@@ -157,6 +158,7 @@
       <button type="button" data-mode="code" aria-pressed="false" title="Show the relevant code">Code</button>
     </div>
     <button type="button" class="icon-btn" id="new-chat" title="Clear this conversation" aria-label="New chat">＋ <span>New chat</span></button>
+    <button type="button" class="icon-btn" id="map-toggle" title="Show or hide the map" aria-label="Map" aria-pressed="false" hidden>▦ <span>Map</span></button>
   </div>
   <button type="button" class="icon-btn" id="theme" title="Theme"></button>
   <div class="user" id="who" hidden>
@@ -206,7 +208,7 @@
       <div class="city" id="city"></div>
       <div class="map-note">
         <span id="map-text"></span>
-        <span class="legend"><span style="--swatch:var(--lamp)">Used in the answer</span><span style="--swatch:var(--city-code)">Code</span><span style="--swatch:var(--city-test)">Tests</span><span style="--swatch:var(--city-docs)">Docs</span></span>
+        <span class="legend"><span style="--swatch:var(--lamp)">Used in the answer</span><span style="--swatch:var(--city-code)">Code</span><span style="--swatch:var(--city-test)">Tests</span><span style="--swatch:var(--city-docs)">Docs</span><span style="--swatch:var(--city-other)">Images, other</span></span>
       </div>
     </aside>
   </section>
@@ -422,18 +424,30 @@ function toBottom(force) { if (force || nearBottom()) { const w = wrap(); w.scro
 function updateJump() { $("jump").hidden = nearBottom(); }
 
 /* ---------- repo map ---------- */
-let city = null, mapRepo = null;
+// Always there before the first question; during a chat only if asked for.
+let city = null, mapRepo = null, mapReady = false, mapOpen = load("codechat.map", "0") === "1";
 
-function setMap(on) { $("chat").classList.toggle("no-map", !on); }
-async function loadMap() {
-  const repo = $("repo").value;
+function updateMap() {
+  const empty = !state.messages.length;
+  $("chat").classList.toggle("empty", empty);
+  $("chat").classList.toggle("no-map", !mapReady || !(empty || mapOpen));
+  $("map-toggle").hidden = !mapReady || empty;
+  $("map-toggle").setAttribute("aria-pressed", String(mapOpen));
+}
+function openMap(on) { mapOpen = on; save("codechat.map", on ? "1" : "0"); updateMap(); }
+async function showOnMap(m) {
+  await loadMap(m.repo);
+  openMap(true);
+  lightFor(m);
+}
+async function loadMap(repo) {
   if (mapRepo === repo) return;
   if (!city) {
     city = window.CodeCity && CodeCity.create($("city"), {
       label: "Map of the repository: one block per file. Files used in an answer light up.",
       onPick: (path) => { q.value = "What does " + path + " do?"; autosize(); updateSend(); q.focus(); },
     });
-    if (!city) { setMap(false); return; }
+    if (!city) { updateMap(); return; }
   }
   mapRepo = repo;
   let data = { files: [], total: 0 };
@@ -442,7 +456,8 @@ async function loadMap() {
     if (res.ok) data = await res.json();
   } catch (_) {}
   if (mapRepo !== repo) return;  // another repo was picked meanwhile
-  setMap(data.files.length > 0);
+  mapReady = data.files.length > 0;
+  updateMap();
   const shown = data.files.length;
   $("map-text").textContent = (shown < data.total ? "The " + shown + " largest of " + data.total + " files" : shown + " files") + ". Drag to turn, click one to ask about it.";
   city.setFiles(data.files);
@@ -453,7 +468,6 @@ function lightLast() {
   const last = state.messages[state.messages.length - 1];
   if (last) lightFor(last); else if (city) city.light([]);
 }
-function setEmpty(empty) { $("chat").classList.toggle("empty", empty); if (city) city.turn(empty); }
 
 /* ---------- signed-out page ---------- */
 const EXAMPLES = [
@@ -463,7 +477,7 @@ const EXAMPLES = [
 ];
 function showLanding() {
   $("signed-out").hidden = false;
-  const demo = window.CodeCity && CodeCity.create($("demo"), { label: "Example repository drawn as a city, one block per file." });
+  const demo = window.CodeCity && CodeCity.create($("demo"), { turn: true, label: "Example repository drawn as a city, one block per file." });
   if (demo) demo.setFiles(CodeCity.demoFiles());
   const buttons = EXAMPLES.map(([text, files]) => {
     const li = el("li"), b = el("button", null, text); b.type = "button";
@@ -501,7 +515,7 @@ function welcome() {
 function renderAll() {
   const log = $("log");
   log.replaceChildren();
-  setEmpty(!state.messages.length);
+  updateMap();
   lightLast();
   if (!state.messages.length) { log.append(welcome()); return; }
   for (const m of state.messages) log.append(m.role === "you" ? userRow(m) : botRow(m));
@@ -518,8 +532,6 @@ function botRow(m) {
   const row = el("div", "row bot");
   const mark = el("div", "mark"); mark.setAttribute("aria-hidden", "true");
   row.append(mark);
-  // Pointing at an older answer shows its files again.
-  row.onpointerenter = () => { if (!state.busy) lightFor(m); };
   const bubble = el("div", "bubble");
   const meta = el("div", "meta-line");
   meta.append(el("span", null, m.repo));
@@ -553,7 +565,8 @@ function fillCard(m) {
   if (m.sources && m.sources.length && m.status !== "waiting") {
     const s = el("div", "sources");
     s.append(el("span", "label", "Sources"));
-    for (const p of m.sources) {
+    const LIMIT = 4, extra = m.allSources || m.sources.length <= LIMIT + 1 ? 0 : m.sources.length - LIMIT;
+    for (const p of extra ? m.sources.slice(0, LIMIT) : m.sources) {
       const a = el("a", "chip");
       a.href = githubFileUrl(m.repo, p); a.target = "_blank"; a.rel = "noopener noreferrer";
       a.title = p + " (open on GitHub)";
@@ -561,6 +574,11 @@ function fillCard(m) {
       a.onpointerenter = a.onfocus = () => { if (city && m.repo === mapRepo) city.focus(p); };
       a.onpointerleave = a.onblur = () => { if (city) city.focus(null); };
       s.append(a);
+    }
+    if (extra) {
+      const more = el("button", "more", extra + " more"); more.type = "button";
+      more.onclick = () => { m.allSources = true; fillCard(m); };
+      s.append(more);
     }
     parts.push(s);
   }
@@ -573,6 +591,10 @@ function fillCard(m) {
     if (m.text) {
       const c = el("button", null, "Copy answer"); c.type = "button";
       c.onclick = () => copyText(m.text, c); actions.append(c);
+    }
+    if (m.sources.length && window.CodeCity) {
+      const show = el("button", null, "Show on map"); show.type = "button";
+      show.onclick = () => showOnMap(m); actions.append(show);
     }
     const r = el("button", null, "↻ Ask again"); r.type = "button";
     r.onclick = () => ask(m.question, m.repo, m.mode);
@@ -593,12 +615,14 @@ async function ask(question, repo, mode) {
   if (!question || state.busy) return;
   repo = repo || $("repo").value;
   mode = mode || state.mode;
-  if (!state.messages.length) { $("log").replaceChildren(); setEmpty(false); }
-  if (city) { city.light([]); city.thinking(true); }
+  if (!state.messages.length) $("log").replaceChildren();
+  if (city) city.light([]);
 
   const you = { role: "you", text: question };
   const bot = { role: "bot", text: "", question, repo, mode, sources: [], status: "waiting" };
   state.messages.push(you, bot);
+  updateMap();
+  if (mapOpen) loadMap(repo);
   const rows = [userRow(you), botRow(bot)];
   rows.forEach((r) => r.classList.add("enter"));
   $("log").append(...rows);
@@ -624,7 +648,7 @@ async function ask(question, repo, mode) {
       if (!line.trim()) return;
       const ev = JSON.parse(line);
       if (ev.type === "meta") { bot.sources = ev.sources || []; bot.usedGraph = !!ev.used_graph; lightFor(bot); scheduleRender(bot); }
-      else if (ev.type === "delta") { if (city) city.thinking(false); bot.status = "streaming"; bot.text += ev.text; scheduleRender(bot); }
+      else if (ev.type === "delta") { bot.status = "streaming"; bot.text += ev.text; scheduleRender(bot); }
       else if (ev.type === "done") done = ev;
     };
     for (;;) {
@@ -642,16 +666,17 @@ async function ask(question, repo, mode) {
     else { bot.status = "error"; bot.text = bot.text || "**Network error.** Check your connection and try again."; }
   } finally {
     if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = null; }
+    state.abort = null;
+    if (city) city.focus(null);
+    setBusy(false);
+    if (!state.messages.includes(bot)) return;  // "New chat" was clicked meanwhile
     // Rebuild the whole row (meta line, final card, actions). Keep the old
     // node first: botRow() points bot.row at the new one.
-    const old = bot.row;
+    const old = bot.row, stick = nearBottom();
     const fresh = botRow(bot);
     if (old && old.isConnected) old.replaceWith(fresh); else $("log").append(fresh);
-    state.abort = null;
-    if (city) { city.thinking(false); city.focus(null); }
-    setBusy(false);
     saveHistory();
-    toBottom(false);
+    if (stick) toBottom(true); else updateJump();
   }
 }
 
@@ -663,7 +688,8 @@ function setBusy(busy) {
   send.setAttribute("aria-label", busy ? "Stop" : "Send");
   send.replaceChildren(busy ? stopIcon() : sendIcon());
   updateSend();
-  if (!busy) $("question").focus();
+  // Not on touch screens, where it would bring the keyboard up.
+  if (!busy && matchMedia("(pointer: fine)").matches) $("question").focus({ preventScroll: true });
 }
 function svg(path, filled) {
   const ns = "http://www.w3.org/2000/svg";
@@ -697,7 +723,7 @@ $("ask").addEventListener("submit", (e) => {
   q.value = ""; autosize(); updateSend();
   ask(text);
 });
-$("jump").onclick = () => toBottom(true);
+$("jump").onclick = () => wrap().scrollTo({ top: wrap().scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 wrap().addEventListener("scroll", updateJump);
 
 /* ---------- header controls ---------- */
@@ -711,7 +737,8 @@ $("new-chat").onclick = () => {
   if (state.busy && state.abort) state.abort.abort();
   state.messages = []; saveHistory(); renderAll(); q.focus();
 };
-$("repo").onchange = () => { save("codechat.repo", $("repo").value); loadMap(); if (!state.messages.length) renderAll(); };
+$("repo").onchange = () => { save("codechat.repo", $("repo").value); loadMap($("repo").value); if (!state.messages.length) renderAll(); };
+$("map-toggle").onclick = () => { if (!mapOpen) lightLast(); openMap(!mapOpen); };
 $("signout").onclick = async () => {
   try { await fetch("/logout", { method: "POST" }); } catch (_) {}
   try { sessionStorage.removeItem(STORE_KEY); } catch (_) {}
@@ -759,7 +786,7 @@ async function init() {
 
   $("controls").hidden = false;
   $("chat").hidden = false;
-  loadMap();
+  loadMap($("repo").value);
   renderAll();
   q.focus();
 }

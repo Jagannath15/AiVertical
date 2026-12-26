@@ -229,7 +229,7 @@ const $ = (id) => document.getElementById(id);
 
 // Same theme preference as the chat page.
 try {
-  const t = JSON.parse(localStorage.getItem("codechat.theme") || '"auto"');
+  const t = localStorage.getItem("codechat.theme");
   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
 } catch (_) {}
 

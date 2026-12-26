@@ -10,7 +10,7 @@ Running log of choices and trade-offs. Most recent first.
 
 **Decision:** Each file is a block, grouped by folder and sized by its length, and the files an answer used light up. It is drawn with plain WebGL 2 in `chatbot/static/city.js`: no library, no build step and nothing loaded from other servers. Both pages share `theme.css`. File names and sizes come from `/api/files`, which does the same access check as a question. Signed-out visitors see an invented repository. Only two named files are served under `/static`.
 
-**Trade-offs:** About 450 lines of graphics code to maintain. Only the 800 largest files are drawn. Without WebGL 2 the map is left out and everything else works; on small screens it shows only before the first question. With "reduce motion" set, it doesn't move by itself.
+**Trade-offs:** About 450 lines of graphics code to maintain. Only the 800 largest files are drawn. Without WebGL 2 the map is left out and everything else works; During a chat it stays hidden until someone opens it, because a second thing moving beside the text was distracting; it never moves by itself there. Images and other non-code files get small lots, or a few big pictures would crowd out the code.
 
 ---
 

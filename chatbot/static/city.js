@@ -91,7 +91,7 @@
   /* ---------- layout ---------- */
   const CODE = /\.(py|js|mjs|ts|jsx|tsx|go|java|rb|c|h|cc|cpp|hpp|cs|php|sh|dart|kt|swift|rs|sql|vue|svelte|html|css|scss|gradle)$|(^|\/)(Dockerfile|Jenkinsfile|Makefile)$/i;
   const TEST = /(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*$|[._-](test|spec)\.[^./]+$/i;
-  const DOCS = /\.(md|mdx|rst|txt|adoc)$|(^|\/)(LICENSE|README)[^/]*$/i;
+  const DOCS = /(?<!CMakeLists)\.(md|mdx|rst|txt|adoc)$|(^|\/)(LICENSE|README)[^/]*$/i;
   const kindOf = (path) => (DOCS.test(path) ? "docs" : !CODE.test(path) ? "other" : TEST.test(path) ? "test" : "code");
 
   // Squarified treemap: fills the rectangle with one near-square per item.
@@ -123,9 +123,14 @@
     }
   }
 
+  // Images, lock files and the like get small lots, or a few big pictures would
+  // crowd out the code people ask about.
+  const weightOf = (path, size) => kindOf(path) === "other"
+    ? 0.18 * Math.pow(Math.min(Math.max(size, 120), 5000), 0.42) : Math.pow(Math.max(size, 120), 0.42);
+
   function layout(files) {
     const items = files.slice().sort((a, b) => b[1] - a[1]).slice(0, MAX_BLOCKS)
-      .map(([path, size]) => ({ path, size, kind: kindOf(path), weight: Math.pow(Math.max(size, 120), 0.42) }));
+      .map(([path, size]) => ({ path, size, kind: kindOf(path), weight: weightOf(path, size) }));
     const total = items.reduce((s, i) => s + i.weight, 0);
     const folder = (path, depth) => path.split("/").slice(0, -1).slice(0, depth).join("/");
     const groups = new Map();
@@ -160,7 +165,7 @@
   }
 
   /* ---------- the view ---------- */
-  function create(container, { label = "", onPick = null } = {}) {
+  function create(container, { label = "", onPick = null, turn = false } = {}) {
     const canvas = document.createElement("canvas");
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", label);
@@ -204,7 +209,7 @@
 
     let plates = [], blocks = [], byPath = new Map(), data = new Float32Array(0);
     let colors = {};
-    let yaw = 0.7, pitch = 0.62, spin = 0, auto = true, thinking = false;
+    let yaw = 0.7, pitch = 0.62, spin = 0;
     let hovered = null, focused = null, camera = null;
     let visible = false, running = false, born = 0, last = 0;
 
@@ -220,7 +225,7 @@
     /* camera */
     function look(width, height) {
       const aspect = width / height, t = Math.tan(FOV / 2);
-      const distance = Math.max(7.3 / (t * aspect), 6.7 / t);
+      const distance = Math.max(7.7 / (t * aspect), 6.7 / t);
       const dir = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
       const target = [0, 0.55, 0], eye = dir.map((d, i) => target[i] + d * distance);
       const right = normalize(cross([0, 1, 0], dir)), up = cross(dir, right);
@@ -262,7 +267,7 @@
       let moving = false;
       const still = reduced.matches;
       const ease = (k) => (still ? 1 : 1 - Math.exp(-dt * k));
-      if (auto && !hovered && !dragging && !still) { yaw += dt * 0.07; moving = true; }
+      if (turn && !hovered && !dragging && !still) { yaw += dt * 0.07; moving = true; }
       if (Math.abs(spin) > 0.002 && !dragging) { yaw += spin * dt; spin *= Math.exp(-dt * 3.2); moving = true; }
       const active = focused || hovered;
       for (const b of blocks) {
@@ -274,10 +279,8 @@
         b.lit += (goal - b.lit) * ease(7);
         b.lift += ((b === active ? 1 : 0) - b.lift) * ease(14);
         if (Math.abs(goal - b.lit) > 0.004 || (b.wantLit && now < b.litAt) || Math.abs((b === active ? 1 : 0) - b.lift) > 0.004) moving = true;
-        // While the server searches, a ring of light runs outwards.
-        b.sweep = thinking && !still ? Math.pow(Math.max(0, Math.cos(b.far * 0.85 - now * 3.4)), 10) * 0.55 : 0;
       }
-      return moving || (thinking && !still);
+      return moving;
     }
 
     function draw() {
@@ -289,7 +292,7 @@
 
       let at = 0;
       const put = (x, z, w, d, base, h, plate, lit, c) => { data.set([x, z, w, d, base, h, plate, lit, c[0], c[1], c[2]], at); at += FLOATS; };
-      for (const b of blocks) put(b.x, b.z, b.w, b.d, PLATE + b.lift * 0.16, b.h, 0, Math.max(b.lit, b.sweep, b.lift * 0.3), colors[b.kind]);
+      for (const b of blocks) put(b.x, b.z, b.w, b.d, PLATE + b.lift * 0.16, b.h, 0, Math.max(b.lit, b.lift * 0.3), colors[b.kind]);
       put(0, 0, HALF * 2 + 0.3, HALF * 2 + 0.3, -0.34, 0.34, 1, 0, colors.base);
       for (const p of plates) put(p.x, p.z, p.w, p.d, 0, PLATE, 1, 0, colors.plate);
 
@@ -404,8 +407,6 @@
       },
       /** Raises and names one file, or none with null. */
       focus(path) { focused = byPath.get(path) || null; wake(); },
-      thinking(on) { thinking = on; wake(); },
-      turn(on) { auto = on; wake(); },
     };
   }
 
