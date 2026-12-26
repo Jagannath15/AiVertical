@@ -316,3 +316,10 @@ def test_all_ai_findings_go_to_the_build_log(monkeypatch, tmp_path, capsys):
     with patch("scripts.post_comment.post_pr_comment"), patch("scripts.post_comment.set_commit_status"):
         main()
     assert "`low49.py:49`" in capsys.readouterr().out
+
+
+def test_status_says_when_the_ai_saw_little_or_nothing():
+    assert determine_status({"ai_review": {"findings": []}}) == ("success", "All checks passed")
+    assert determine_status({"ai_review": {"findings": [], "partial": True, "chunks_reviewed": 1, "chunks_total": 37}}) \
+        == ("success", "Passed, but the AI reviewed only 1 of 37 parts")
+    assert determine_status({"ai_review": {"skipped": True, "reason": "x"}}) == ("success", "Passed, but without an AI review")

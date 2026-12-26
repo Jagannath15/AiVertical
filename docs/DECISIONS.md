@@ -4,6 +4,23 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Pull request code runs in a sandbox container, never in Jenkins
+
+**Context:** A PR's tests and linters ran inside the Jenkins container as the `jenkins` user, who can read Jenkins' credential store and the admin password. Anyone able to push a branch to a reviewed repo could have taken the GitHub App's key, which opens every repo the App is installed on. This repo's own job also ran the branch's own Jenkinsfile, which allowed the same.
+
+**Decision:**
+- **A `sandbox` container** runs tests and linters: no network, no secrets, no Jenkins files, read-only, no Docker socket, and limits on memory, CPU and processes. Jenkins sends it a copy of the repo (without `.git`) through a Unix socket.
+- **One job per container life.** After each job it exits and Docker starts it again, empty, so one PR can't affect the next one's run.
+- **It fails closed.** Without a sandbox the check fails; tests never fall back to running in Jenkins.
+- **This repo's job uses the image's pipeline too**, not the branch's Jenkinsfile.
+- **The green check says how much the AI reviewed** when it reviewed only part of a PR or none of it.
+
+**Alternatives:** A fresh container per build through the Docker socket would give Jenkins control of the whole server, which is worse than the problem. A separate Jenkins agent has network access and keeps files between builds.
+
+**Trade-offs:** Tests that need the internet, a database or git history fail, and so do tests that need packages missing from the Jenkins image (they did before too). One job runs at a time, with up to 11 seconds between jobs. A PR can still fake its own test result, as with any CI that runs the PR's tests. Changes to the Jenkinsfile apply only after the Jenkins image is rebuilt.
+
+---
+
 ## 2026-12-26 — The chat page draws the repository as a 3D map
 
 **Context:** The chat page worked but looked plain, and a list of source files says little about where an answer sits in the code.

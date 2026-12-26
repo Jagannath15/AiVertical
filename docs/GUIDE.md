@@ -77,6 +77,7 @@ Every pull request goes through these stages, in order:
 | Container | Port | Purpose |
 |---|---|---|
 | `jenkins` | 8080 (UI), 50000 | Runs the PR pipeline |
+| `sandbox` | none | Runs each PR's tests and linters, with no network and no secrets |
 | `qdrant` | 6333, bound to 127.0.0.1 only | Search index of your code |
 | `chatbot` | 3000 (UI); 8001 internal only | Login, questions, indexing |
 
@@ -319,6 +320,8 @@ From then on a failing PR can't be merged.
   needs either a copy of these files in them or a change so Jenkins uses this
   repo's scripts for any repo. The chatbot is not limited this way: it can index
   any repo in `REPOS` or switched on at `/admin`.
+- **PR tests run without a network** in the `sandbox` container, with only the packages in the Jenkins image. Tests that need
+  the internet, a database or git history fail there.
 - **Linting depends on the repo's root files.** The linter picks the language from
   `pyproject.toml`, `requirements.txt`, `package.json`, `go.mod` or `pom.xml`.
   This repo has none of them, so its Linters row says "none" and passes.

@@ -104,6 +104,12 @@ def determine_status(findings: dict):
         if _is_blocking_ai(f):
             return "failure", f"AI review: high-confidence security finding in {f.get('file','?')}:{f.get('line','?')}"
 
+    # A green check must not claim more than was looked at.
+    if ai_review.get("skipped"):
+        return "success", "Passed, but without an AI review"
+    if ai_review.get("partial"):
+        return "success", (f"Passed, but the AI reviewed only {ai_review.get('chunks_reviewed', '?')} of "
+                           f"{ai_review.get('chunks_total', '?')} parts")
     return "success", "All checks passed"
 
 

@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: jenkins/Dockerfile
+    image: aivertical-jenkins  # the sandbox below uses it too
     container_name: jenkins
     restart: unless-stopped
     ports:
@@ -18,6 +19,8 @@ services:
       # JCasC config files — mounted OUTSIDE jenkins_home to avoid WSL2 uid-mismatch
       # on Windows: named volume (uid 1000) vs host bind-mount can deny read access.
       - ./jenkins/casc:/var/jenkins_casc:ro
+      # The only way to the sandbox container
+      - sandbox_socket:/run/sandbox
     environment:
       - CASC_JENKINS_CONFIG=/var/jenkins_casc
       # REQUIRED — no default. Set in .env or export before docker compose up.
@@ -40,6 +43,36 @@ services:
       # shared secret is NOT here: it's the Jenkins credential
       # chatbot-reindex-secret, injected only inside the trigger stage.
       - CHATBOT_INTERNAL_URL=${CHATBOT_INTERNAL_URL:-http://chatbot:8001}
+
+  # ── Sandbox ───────────────────────────────────────────────────────────────
+  # Runs the tests and linters of pull requests, which is code anyone who can
+  # push a branch wrote. No network, no secrets, no Jenkins files. It exits
+  # after each job and Docker starts it again, empty (scripts/sandbox_server.py).
+  sandbox:
+    image: aivertical-jenkins
+    pull_policy: never  # built by the jenkins service
+    container_name: sandbox
+    depends_on:
+      - jenkins
+    restart: unless-stopped
+    entrypoint: ["python3", "-I", "/opt/aivertical/scripts/sandbox_server.py"]
+    network_mode: none
+    read_only: true
+    # Root only to start the job as another user; the job has no capability.
+    user: root
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, KILL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    pids_limit: 512
+    cpus: 2
+    tmpfs:
+      - /work:mode=1777,size=1g
+      - /tmp:mode=1777,size=512m
+      - /var/jenkins_home:mode=0700,size=1m  # hides the image's volume
+    volumes:
+      - sandbox_socket:/run/sandbox
 
   # ── Qdrant (vector DB for chatbot — Phase 4) ─────────────────────────────
   qdrant:
@@ -133,6 +166,7 @@ services:
 
 volumes:
   jenkins_home:
+  sandbox_socket:
   qdrant_data:
   chatbot_repos:
   chatbot_graphs:

@@ -71,8 +71,12 @@ jobs:
           }
         }
         factory {
-          workflowBranchProjectFactory {
-            scriptPath('Jenkinsfile')
+          // The pipeline above, not the branch's own Jenkinsfile: otherwise
+          // whoever pushes a branch could have Jenkins run anything.
+          // Jenkinsfile changes apply after a rebuild of the Jenkins image.
+          pipelineBranchDefaultsProjectFactory {
+            scriptId('aivertical-pr-review')
+            useSandbox(true)
           }
         }
         triggers {

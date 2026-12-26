@@ -132,7 +132,9 @@ pipeline {
 
         stage('Run Linters') {
             when { expression { env.PR_NUMBER != null } }
-            steps { sh 'bash "$AIV/scripts/run_linters.sh"' }
+            // Linters load the repo's own config and plugins, so this is the PR's
+            // code too. It runs in the sandbox container, never in Jenkins.
+            steps { sh 'python3 -m scripts.sandbox_client linters' }
         }
 
         stage('Run Tests') {
@@ -143,12 +145,7 @@ pipeline {
                         echo 'No tests/ folder in this repo, skipping tests.'
                         return
                     }
-                    // The repo's own tests import the repo's code, not the image's.
-                    def rc
-                    withEnv(['PYTHONPATH=', 'PYTHONSAFEPATH=']) {
-                        rc = sh(script: 'python3 -m pytest tests/ -v --tb=short > findings/test_output.txt 2>&1', returnStatus: true)
-                    }
-                    sh "python3 -m scripts.write_findings_json findings/tests.json pytest ${rc == 0 ? '1' : '0'} findings/test_output.txt"
+                    sh 'python3 -m scripts.sandbox_client tests'
                 }
             }
         }
