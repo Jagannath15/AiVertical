@@ -74,7 +74,9 @@ RUN pip3 install --no-cache-dir --break-system-packages \
         "httpx==0.29.0" \
         "qdrant-client==1.20.0" \
         "fastapi==0.165.2" \
-        "itsdangerous==2.2.0"
+        "itsdangerous==2.2.0" \
+        "cryptography==51.0.1" \
+        "PyJWT==2.15.1"
 
 # ── Back to unprivileged jenkins user ─────────────────────────────────────────
 USER jenkins

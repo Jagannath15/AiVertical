@@ -215,7 +215,7 @@ def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -
         return {
             "user": user,
             "setup_needed": setup_needed,
-            "setup_unlocked": setup_needed and bool(request.session.get("setup_ok")),
+            "setup_unlocked": setup_needed and request.session.get("setup_ok") is True,
             "is_admin": is_admin,
             "can_sign_in": admin.login_client() is not None,
             "app": admin.app_public() if is_admin else None,
