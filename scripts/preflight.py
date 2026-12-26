@@ -99,11 +99,11 @@ def check_settings(v: dict, report: Report, jcasc_text: str = None) -> None:
     else:
         report.add(OK, f"GH_REPO = {gh_repo}")
         if jcasc_text is not None:
-            m = re.search(r"url\('https://github\.com/([^']+?)(?:\.git)?'\)", jcasc_text)
+            m = re.search(r"(?:url|remote)\('https://github\.com/([^']+?)(?:\.git)?'\)", jcasc_text)
             if m and m.group(1).lower() != gh_repo.lower():
                 report.add(FAIL, "Jenkins job points at a different repo than GH_REPO",
                            f"jenkins/casc/jenkins.yaml clones {m.group(1)}; .env says {gh_repo}.\n"
-                           "Edit the url(...) line in jenkins.yaml, or fix GH_REPO.")
+                           "Edit the remote(...) line in jenkins.yaml, or fix GH_REPO.")
 
     repos = [r.strip() for r in val("REPOS").split(",") if r.strip()]
     bad = [r for r in repos if not _REPO_RE.match(r)]
