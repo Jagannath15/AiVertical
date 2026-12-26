@@ -35,6 +35,19 @@ security:
 
 jobs:
   - script: |
+      // The review pipeline every admin-page job runs, reloaded on each start
+      // from the copy baked into the image (jenkins/Dockerfile). Read here, at
+      // run time, on purpose: JCasC's own readFile variable would replace every
+      // Groovy variable inside the file with an empty string.
+      configFiles {
+        groovyScript {
+          id('aivertical-pr-review')
+          name('AiVertical PR review pipeline')
+          comment('Loaded from /opt/aivertical/Jenkinsfile on every start. Edits here are overwritten.')
+          content(new File('/opt/aivertical/Jenkinsfile').text)
+        }
+      }
+  - script: |
       pipelineJob('ai-vertical-pr-review') {
         description(
           'Scans PRs: secrets (Gitleaks), code (Semgrep), deps (Trivy), linters, AI review. ' +

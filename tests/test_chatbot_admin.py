@@ -11,9 +11,15 @@ from scripts.chatbot_store import SettingsStore
 from scripts.github_app import GitHubAppError
 from tests.test_chatbot_app import _services, _settings
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+PEM = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()).decode()
+
 CONVERTED = {"id": 42, "slug": "aiv-x", "name": "AiVertical-x", "html_url": "https://github.com/apps/aiv-x",
              "owner": "alice", "owner_type": "User", "client_id": "Iv1.app", "client_secret": "app-secret",
-             "pem": "-----PEM-----"}
+             "pem": PEM}
 
 
 class FakeAppClient:
@@ -32,7 +38,7 @@ class FakeAppClient:
         return self.permissions.get(username, "none")
 
 
-def make(oauth=True, converted=None, client=None, exchange_user="alice"):
+def make(oauth=True, converted=None, client=None, exchange_user="alice", **backend_kwargs):
     settings = _settings() if oauth else _settings(oauth_client_id="", oauth_client_secret="")
     store = SettingsStore(":memory:", settings.session_secret)
     clients = []
@@ -44,7 +50,8 @@ def make(oauth=True, converted=None, client=None, exchange_user="alice"):
 
     exchange = MagicMock(return_value=exchange_user)
     convert = MagicMock(return_value=dict(converted or CONVERTED))
-    backend = AdminBackend(store, settings, client_factory=factory, convert=convert, exchange=exchange)
+    backend = AdminBackend(store, settings, client_factory=factory, convert=convert, exchange=exchange,
+                           **backend_kwargs)
     http = TestClient(create_public_app(settings, _services(), backend))
     return http, backend, store, exchange, convert
 
@@ -145,7 +152,7 @@ def test_full_setup_stores_the_app_signs_in_through_it_and_lands_on_admin():
     assert s["is_admin"] and not s["setup_needed"]
     assert s["app"]["install_url"] == "https://github.com/apps/aiv-x/installations/new"
     assert s["app"]["settings_url"] == "https://github.com/settings/apps/aiv-x"
-    assert "client_secret" not in json.dumps(s) and "PEM" not in json.dumps(s)
+    assert "client_secret" not in json.dumps(s) and "PRIVATE KEY" not in json.dumps(s)
     assert backend.setup_code is None
     assert http.post("/admin/api/setup-code", json={"code": "anything"}).status_code == 409
 
@@ -154,7 +161,7 @@ def test_app_secrets_are_stored_encrypted_and_public_fields_are_not():
     http, backend, store, *_ = make()
     create_app(http, backend)
     rows = dict(store._db.execute("SELECT key, value FROM settings").fetchall())
-    assert "app-secret" not in rows["github_app.secrets"] and "-----PEM-----" not in rows["github_app.secrets"]
+    assert "app-secret" not in rows["github_app.secrets"] and "PRIVATE KEY" not in rows["github_app.secrets"]
     assert json.loads(rows["github_app"])["slug"] == "aiv-x"
 
 
@@ -227,3 +234,97 @@ def test_admin_page_is_served_and_installed_redirect_goes_back():
     assert http.get("/admin").status_code == 200
     resp = http.get("/admin/github-app/installed?installation_id=1&setup_action=install", follow_redirects=False)
     assert resp.headers["location"] == "/admin?installed=1"
+
+
+# --- repositories and Jenkins sync ---
+
+class FakeSync:
+    def __init__(self, result=None, error=None):
+        self.payloads = []
+        self.result = result or {"credentials": [], "created": [], "updated": [], "deleted": [], "errors": []}
+        self.error = error
+
+    def __call__(self, jenkins, payload):
+        self.payloads.append(payload)
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def admin_with_repos(sync=None, jenkins=object(), permissions=None):
+    client = FakeAppClient(42, "pem", repos={"acme/web": 1, "acme/api": 1, "bob/tool": 2},
+                           permissions=permissions or {})
+    sync = sync or FakeSync()
+    http, backend, store, exchange, _ = make(client=client, jenkins=jenkins, jenkins_sync=sync,
+                                             jenkins_public_url="http://ci.example:8081/")
+    create_app(http, backend)
+    return http, backend, store, exchange, sync
+
+
+def test_repos_lists_installed_repos_off_by_default():
+    http, *_ = admin_with_repos()
+    data = http.get("/admin/api/repos").json()
+    assert [r["id"] for r in data["repos"]] == ["acme/api", "acme/web", "bob/tool"]
+    assert not any(r["review"] for r in data["repos"])
+    assert data["last_sync"] is None
+
+
+def test_saving_turns_review_on_and_syncs_jenkins():
+    http, backend, store, _, sync = admin_with_repos()
+    data = http.post("/admin/api/repos", json={"repos": {"acme/web": {"review": True}, "bob/tool": {"review": True}}}).json()
+    payload = sync.payloads[-1]
+    assert [j["repo"] for j in payload["jobs"]] == ["acme/web", "bob/tool"]
+    assert payload["app"]["owners"] == ["acme", "bob"] and payload["app"]["id"] == "42"
+    assert payload["reindex_secret"] == "reindex-secret"
+    web = next(r for r in data["repos"] if r["id"] == "acme/web")
+    assert web["review"] and web["job_url"] == "http://ci.example:8081/job/acme_web/"
+    assert data["last_sync"]["ok"] is True
+
+    # Turning one off removes it from the next sync (Jenkins then deletes its job).
+    http.post("/admin/api/repos", json={"repos": {"acme/web": {"review": False}}})
+    assert [j["repo"] for j in sync.payloads[-1]["jobs"]] == ["bob/tool"]
+
+
+def test_saving_a_repo_the_app_is_not_installed_on_is_refused():
+    http, backend, store, _, sync = admin_with_repos()
+    resp = http.post("/admin/api/repos", json={"repos": {"evil/repo": {"review": True}}})
+    assert resp.status_code == 400 and not sync.payloads
+
+
+def test_repo_uninstalled_on_github_drops_out_of_the_sync():
+    http, backend, store, _, sync = admin_with_repos()
+    http.post("/admin/api/repos", json={"repos": {"acme/web": {"review": True}, "bob/tool": {"review": True}}})
+    del backend.client().repos["bob/tool"]
+    http.post("/admin/api/sync")
+    assert [j["repo"] for j in sync.payloads[-1]["jobs"]] == ["acme/web"]
+
+
+def test_sync_errors_are_reported_not_raised():
+    sync = FakeSync(result={"credentials": [], "created": [], "updated": [], "deleted": [],
+                            "errors": ["managed pipeline 'aivertical-pr-review' is missing"]})
+    http, *_ = admin_with_repos(sync=sync)
+    data = http.post("/admin/api/repos", json={"repos": {"acme/web": {"review": True}}}).json()
+    assert data["last_sync"]["ok"] is False and "missing" in data["last_sync"]["message"]
+
+    http2, *_ = admin_with_repos(sync=FakeSync(error=ConnectionRefusedError("down")))
+    data = http2.post("/admin/api/sync").json()
+    assert data["last_sync"] == {"ok": False, "message": "Couldn't reach Jenkins: ConnectionRefusedError",
+                                 "at": data["last_sync"]["at"]}
+
+
+def test_without_jenkins_password_sync_explains_what_to_set():
+    http, *_ = admin_with_repos(jenkins=None)
+    data = http.post("/admin/api/sync").json()
+    assert data["last_sync"]["ok"] is False and "JENKINS_ADMIN_PASSWORD" in data["last_sync"]["message"]
+
+
+def test_repo_routes_are_admin_only():
+    http, backend, store, exchange, sync = admin_with_repos()
+    stranger = TestClient(http.app)
+    assert stranger.get("/admin/api/repos").status_code == 401
+    exchange.return_value = "dave"
+    sign_in(stranger)
+    assert stranger.get("/admin/api/repos").status_code == 403
+    assert stranger.post("/admin/api/repos", json={"repos": {"acme/web": {"review": True}}}).status_code == 403
+    assert stranger.post("/admin/api/sync").status_code == 403
+    assert not sync.payloads

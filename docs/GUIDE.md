@@ -125,6 +125,10 @@ Same page, then **Fine-grained tokens** → Generate new token.
 > `docker compose logs chatbot | grep "Admin setup code"`, and click
 > **Create on GitHub**. That creates a GitHub App with least-privilege
 > permissions, and sign-in uses it. Nobody copies a client secret.
+> Then click **Add or remove repositories on GitHub**, install the App on
+> the repos you want, and switch **PR review** on for each. **Save and set up
+> Jenkins** creates the Jenkins credentials and one job per repo. Repos need
+> no Jenkinsfile, and Step 7 below isn't needed for them.
 > Who can open the admin page afterwards: whoever created the App, and anyone
 > with admin rights on a repository it is installed on.
 

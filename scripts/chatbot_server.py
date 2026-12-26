@@ -94,7 +94,13 @@ def build_admin(settings: Settings, env=os.environ):
     data_dir = env.get("CHATBOT_DATA_DIR", "/app/data")
     os.makedirs(data_dir, exist_ok=True)
     store = SettingsStore(os.path.join(data_dir, "settings.db"), settings.session_secret)
-    admin = AdminBackend(store, settings)
+    jenkins = None
+    if env.get("JENKINS_ADMIN_PASSWORD", "").strip():
+        from scripts.jenkins_sync import JenkinsClient
+        jenkins = JenkinsClient(env.get("JENKINS_INTERNAL_URL", "http://jenkins:8080"),
+                                env.get("JENKINS_ADMIN_USER", "admin"), env["JENKINS_ADMIN_PASSWORD"].strip())
+    admin = AdminBackend(store, settings, jenkins=jenkins,
+                         jenkins_public_url=env.get("JENKINS_URL", "http://localhost:8080"))
     if admin.setup_code:
         # Like Jenkins' initial admin password: only someone who can read
         # this server's logs can start setup.

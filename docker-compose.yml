@@ -116,6 +116,14 @@ services:
       - GITHUB_OAUTH_CLIENT_SECRET=${GITHUB_OAUTH_CLIENT_SECRET:-}
       - CHATBOT_SESSION_SECRET=${CHATBOT_SESSION_SECRET:-}
       - CHATBOT_REINDEX_SECRET=${CHATBOT_REINDEX_SECRET:-}
+      # The admin page sets Jenkins up through its script console (internal
+      # network only): GitHub App credentials and one job per repo. That makes
+      # the chatbot a Jenkins admin - see docs/DECISIONS.md. Leave the password
+      # unset to manage Jenkins by hand instead.
+      - JENKINS_INTERNAL_URL=http://jenkins:8080
+      - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-}
+      # Public Jenkins address, for links on the admin page.
+      - JENKINS_URL=${JENKINS_URL:-http://localhost:8080}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}
       - LLM_MODEL=${LLM_MODEL:-gpt-4o}
       - LLM_API_KEY=${LLM_API_KEY:-}

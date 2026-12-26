@@ -4,3 +4,7 @@ workflow-aggregator
 credentials-binding
 configuration-as-code
 job-dsl
+# Admin page: GitHub App credentials, and one shared pipeline for every repo
+github-branch-source
+config-file-provider
+pipeline-multibranch-defaults

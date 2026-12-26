@@ -30,12 +30,16 @@ from pydantic import BaseModel
 from scripts.chatbot_auth import exchange_code_for_username, is_valid_username
 from scripts.github_app import (GitHubAppClient, GitHubAppError, build_manifest, convert_manifest,
                                 install_url, is_valid_app_name, manifest_form_action)
+from scripts.jenkins_sync import build_payload, job_name
+from scripts.jenkins_sync import sync as _default_sync
 
 log = logging.getLogger("chatbot")
 
 APP_KEY = "github_app"                  # public fields
 APP_SECRETS_KEY = "github_app.secrets"  # client_secret + private key, encrypted
 ADMINS_KEY = "admin.users"
+REPOS_KEY = "repos"                     # repo_id -> {"review": bool}
+LAST_SYNC_KEY = "jenkins.last_sync"
 ADMIN_CACHE_SECONDS = 5 * 60
 ADMIN_FAILED_CHECK_CACHE_SECONDS = 60
 MAX_REPOS_CHECKED = 50
@@ -47,9 +51,13 @@ ERRORS = {"state", "setup", "conversion"}
 
 class AdminBackend:
     def __init__(self, store, settings, client_factory=GitHubAppClient, convert=convert_manifest,
-                 exchange=exchange_code_for_username, clock=time.monotonic):
+                 exchange=exchange_code_for_username, clock=time.monotonic,
+                 jenkins=None, jenkins_sync=None, jenkins_public_url=""):
         self._store = store
         self._settings = settings
+        self._jenkins = jenkins                  # jenkins_sync.JenkinsClient, or None
+        self._jenkins_sync = jenkins_sync or _default_sync
+        self.jenkins_public_url = jenkins_public_url.rstrip("/")
         self._client_factory = client_factory
         self._convert = convert
         self._exchange = exchange
@@ -147,6 +155,65 @@ class AdminBackend:
         with self._lock:
             self._admin_cache.pop(username.lower(), None)
 
+    # --- repositories and Jenkins ---
+
+    def repo_settings(self) -> dict:
+        return self._store.get(REPOS_KEY, {})
+
+    def repo_list(self) -> list:
+        """Every repo the App is installed on, with its settings. A repo
+        removed from the installation on GitHub simply drops off the list."""
+        installed = self.client().installed_repos()
+        config = self.repo_settings()
+        out = []
+        for repo_id in sorted(installed):
+            review = bool(config.get(repo_id, {}).get("review"))
+            out.append({
+                "id": repo_id,
+                "review": review,
+                "job_url": f"{self.jenkins_public_url}/job/{job_name(repo_id)}/"
+                if review and self.jenkins_public_url else None,
+            })
+        return out
+
+    def save_repos(self, changes: dict) -> dict:
+        installed = self.client().installed_repos()
+        unknown = [r for r in changes if r.lower() not in installed]
+        if unknown:
+            raise ValueError(f"the GitHub App isn't installed on: {', '.join(sorted(unknown))}")
+        config = self.repo_settings()
+        for repo_id, values in changes.items():
+            config[repo_id.lower()] = {"review": bool(values.get("review"))}
+        self._store.set(REPOS_KEY, config)
+        return self.sync_jenkins(installed)
+
+    def sync_jenkins(self, installed: dict = None) -> dict:
+        """Makes Jenkins match the settings. The outcome is stored, so the
+        page can show the last sync even after a reload."""
+        if self._jenkins is None:
+            outcome = {"ok": False, "message": "Jenkins isn't connected: set JENKINS_ADMIN_PASSWORD "
+                                               "for the chatbot service."}
+        else:
+            installed = installed if installed is not None else self.client().installed_repos()
+            review = [r for r, v in self.repo_settings().items() if v.get("review") and r in installed]
+            app = self.app_config()
+            try:
+                payload = build_payload(app["id"], self._store.get(APP_SECRETS_KEY)["pem"], review,
+                                        self._settings.reindex_secret)
+                result = self._jenkins_sync(self._jenkins, payload)
+                ok = not result.get("errors")
+                outcome = {"ok": ok, "result": result,
+                           "message": "Jenkins is up to date." if ok else "; ".join(result["errors"])}
+            except Exception as e:
+                log.exception("Jenkins sync failed")
+                outcome = {"ok": False, "message": f"Couldn't reach Jenkins: {type(e).__name__}"}
+        outcome["at"] = time.time()
+        self._store.set(LAST_SYNC_KEY, outcome)
+        return outcome
+
+    def last_sync(self) -> Optional[dict]:
+        return self._store.get(LAST_SYNC_KEY)
+
     # --- who is admin ---
 
     def is_admin(self, username: str) -> bool:
@@ -197,11 +264,57 @@ class ManifestBody(BaseModel):
     name: str
 
 
+class RepoSettingsBody(BaseModel):
+    review: bool = False
+
+
+class ReposBody(BaseModel):
+    repos: dict[str, RepoSettingsBody]
+
+
 def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -> None:
 
     def session_user(request: Request) -> Optional[str]:
         user = request.session.get("user")
         return user if is_valid_username(user) else None
+
+    def require_admin(request: Request) -> str:
+        user = session_user(request)
+        if not user:
+            raise HTTPException(status_code=401, detail="not logged in")
+        if admin.setup_needed() or not admin.is_admin(user):
+            raise HTTPException(status_code=403, detail="admins only")
+        return user
+
+    def repos_view() -> dict:
+        try:
+            repos = admin.repo_list()
+        except Exception:
+            log.exception("listing the GitHub App's repositories failed")
+            raise HTTPException(status_code=502, detail="Couldn't list the App's repositories on GitHub. Try again.")
+        return {"repos": repos, "last_sync": admin.last_sync(), "jenkins_url": admin.jenkins_public_url or None}
+
+    @app.get("/admin/api/repos")
+    def get_repos(request: Request):
+        require_admin(request)
+        return repos_view()
+
+    @app.post("/admin/api/repos")
+    def save_repos(body: ReposBody, request: Request):
+        user = require_admin(request)
+        try:
+            admin.save_repos({k: v.model_dump() for k, v in body.repos.items()})
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        log.info("%s changed repository settings: %s", user,
+                 {k: v.model_dump() for k, v in body.repos.items()})
+        return repos_view()
+
+    @app.post("/admin/api/sync")
+    def resync(request: Request):
+        require_admin(request)
+        admin.sync_jenkins()
+        return repos_view()
 
     @app.get("/admin")
     def admin_page():

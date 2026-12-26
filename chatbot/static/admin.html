@@ -71,6 +71,22 @@
   .kv dd { margin: 0; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .inline-error { color: var(--err-fg); font-size: 13px; margin-top: 6px; }
+  table.repos { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.repos th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  table.repos td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.repos tr:last-child td { border-bottom: 0; }
+  table.repos td.repo { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: background .15s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::before { transform: translateX(18px); }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .changed { font-size: 11px; color: var(--warn-fg); background: var(--warn-bg); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+  .sync { margin-top: 12px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
+  .sync.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .sync.err { background: var(--err-bg); color: var(--err-fg); }
 </style>
 </head>
 <body>
@@ -162,12 +178,23 @@
   </section>
 
   <section class="card" id="repos-card" hidden>
-    <h2><span class="step">3</span> Choose repositories</h2>
-    <p>Install the App on the repositories you want reviewed and searchable. You can change the selection on GitHub any time.</p>
-    <div class="actions">
-      <a class="btn" id="install-link">Install on repositories →</a>
+    <h2>Repositories</h2>
+    <p>Turn on <b>PR review</b> for a repository and Jenkins starts reviewing its pull requests within a minute. The repository needs no Jenkinsfile.</p>
+    <p class="muted" id="repos-loading">Loading repositories from GitHub…</p>
+    <div class="inline-error" id="repos-error" hidden></div>
+    <div id="repos-empty" hidden>
+      <p>The App isn't installed on any repository yet.</p>
     </div>
-    <p class="muted" style="margin-top:12px;font-size:13px">Next: turning PR review and the chatbot on per repository, and setting up Jenkins from here.</p>
+    <table class="repos" id="repos-table" hidden>
+      <thead><tr><th>Repository</th><th>PR review</th><th>Jenkins</th></tr></thead>
+      <tbody id="repos-body"></tbody>
+    </table>
+    <div class="actions" style="margin-top:14px">
+      <button class="btn" id="save-repos" type="button" disabled>Save and set up Jenkins</button>
+      <a class="btn ghost" id="install-link">Add or remove repositories on GitHub ↗</a>
+      <button class="btn ghost" id="resync" type="button" hidden>Sync Jenkins again</button>
+    </div>
+    <div id="sync-status" class="sync" hidden></div>
   </section>
 </main>
 
@@ -244,7 +271,126 @@ async function load() {
   $("app-settings").href = app.settings_url;
   $("install-link").href = app.install_url;
   show(["app-card", "repos-card"]);
+  loadRepos();
 }
+
+// --- repositories ---
+
+let saved = {};    // repo -> review flag as last saved
+let current = {};  // repo -> review flag as shown
+
+function timeAgo(seconds) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - seconds));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  return new Date(seconds * 1000).toLocaleString();
+}
+
+function renderSync(sync) {
+  const box = $("sync-status");
+  if (!sync) { box.hidden = true; $("resync").hidden = true; return; }
+  box.hidden = false;
+  box.className = "sync " + (sync.ok ? "ok" : "err");
+  let text = (sync.ok ? "✓ " : "⚠ ") + sync.message + " (" + timeAgo(sync.at) + ")";
+  const r = sync.result;
+  if (sync.ok && r) {
+    const parts = [];
+    if (r.created.length) parts.push("created " + r.created.length + " job(s)");
+    if (r.deleted.length) parts.push("removed " + r.deleted.length);
+    if (parts.length) text += ": " + parts.join(", ") + ".";
+  }
+  box.textContent = text;
+  $("resync").hidden = false;
+}
+
+function updateDirty() {
+  const dirty = Object.keys(current).some((r) => current[r] !== saved[r]);
+  $("save-repos").disabled = !dirty;
+  for (const tag of document.querySelectorAll("[data-changed]")) {
+    tag.hidden = current[tag.dataset.changed] === saved[tag.dataset.changed];
+  }
+}
+
+function renderRepos(data) {
+  $("repos-loading").hidden = true;
+  const body = $("repos-body");
+  body.replaceChildren();
+  saved = {}; current = {};
+  for (const repo of data.repos) {
+    saved[repo.id] = current[repo.id] = repo.review;
+    const tr = document.createElement("tr");
+
+    const name = document.createElement("td");
+    name.className = "repo";
+    const link = document.createElement("a");
+    link.href = "https://github.com/" + repo.id;
+    link.target = "_blank"; link.rel = "noopener noreferrer";
+    link.textContent = repo.id;
+    const changed = document.createElement("span");
+    changed.className = "changed"; changed.textContent = "unsaved"; changed.hidden = true;
+    changed.dataset.changed = repo.id;
+    name.append(link, changed);
+
+    const toggle = document.createElement("td");
+    const label = document.createElement("label");
+    label.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.checked = repo.review;
+    input.setAttribute("aria-label", "PR review for " + repo.id);
+    input.addEventListener("change", () => { current[repo.id] = input.checked; updateDirty(); });
+    label.append(input, document.createElement("span"));
+    toggle.append(label);
+
+    const job = document.createElement("td");
+    if (repo.job_url) {
+      const a = document.createElement("a");
+      a.href = repo.job_url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.textContent = "Builds ↗";
+      job.append(a);
+    } else {
+      job.className = "muted"; job.textContent = "—";
+    }
+    tr.append(name, toggle, job);
+    body.append(tr);
+  }
+  $("repos-table").hidden = data.repos.length === 0;
+  $("repos-empty").hidden = data.repos.length !== 0;
+  renderSync(data.last_sync);
+  updateDirty();
+}
+
+async function loadRepos() {
+  showError("repos-error", "");
+  try {
+    const resp = await fetch("/admin/api/repos");
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || "Couldn't load repositories");
+    renderRepos(data);
+  } catch (err) {
+    $("repos-loading").hidden = true;
+    showError("repos-error", err.message);
+  }
+}
+
+async function withBusy(button, label, work) {
+  const old = button.textContent;
+  button.disabled = true; button.textContent = label;
+  try { renderRepos(await work()); }
+  catch (err) { showError("repos-error", err.message); }
+  finally { button.textContent = old; updateDirty(); if (button.id === "resync") button.disabled = false; }
+}
+
+$("save-repos").addEventListener("click", () => {
+  showError("repos-error", "");
+  const changes = {};
+  for (const r of Object.keys(current)) if (current[r] !== saved[r]) changes[r] = { review: current[r] };
+  withBusy($("save-repos"), "Setting up Jenkins…", () => postJSON("/admin/api/repos", { repos: changes }));
+});
+
+$("resync").addEventListener("click", () => {
+  showError("repos-error", "");
+  withBusy($("resync"), "Syncing…", () => postJSON("/admin/api/sync", {}));
+});
 
 $("unlock-form").addEventListener("submit", async (e) => {
   e.preventDefault();

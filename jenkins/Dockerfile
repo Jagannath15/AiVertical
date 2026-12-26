@@ -78,3 +78,10 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 
 # ── Back to unprivileged jenkins user ─────────────────────────────────────────
 USER jenkins
+
+# The platform's review pipeline and scanners. Jobs the admin page creates run
+# this copy against each repo they check out, so repos need no Jenkinsfile of
+# their own, and a PR can't edit the scanners that judge it. Last in the file:
+# changing scripts/ rebuilds only these two layers.
+COPY --chown=jenkins:jenkins Jenkinsfile /opt/aivertical/Jenkinsfile
+COPY --chown=jenkins:jenkins scripts/ /opt/aivertical/scripts/

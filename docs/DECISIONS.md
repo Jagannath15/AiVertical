@@ -4,6 +4,20 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-12 — Admin page, part 2: pick repos, Jenkins sets itself up
+
+**Context:** With the GitHub App installed on repos, each one still needed a Jenkins job, credentials, and its own copy of the Jenkinsfile and `scripts/`. The pipeline ran `scripts/` from the checked-out repo, so only AiVertical itself could be reviewed.
+
+**Decision:**
+- **One pipeline, baked into the Jenkins image.** The root `Jenkinsfile` and `scripts/` are copied to `/opt/aivertical`. On every start, a Job DSL script in `jenkins.yaml` loads that Jenkinsfile into a managed config file (`aivertical-pr-review`). Not with JCasC's `readFile` variable: JCasC then resolves the Groovy `${...}` inside the file as its own variables and blanks them. The pipeline runs in Jenkins' Groovy sandbox, so it needs no script approval. Each admin-page job is a multibranch job using the `pipeline-multibranch-defaults` factory, so every branch runs that script and the repo needs no Jenkinsfile. (`inline-pipeline` was the alternative, but it only builds branches that contain a chosen marker file.) Scanners run with `PYTHONPATH=/opt/aivertical` and `PYTHONSAFEPATH=1`, so **a PR can no longer edit the scripts that judge it**. The repo's own tests still import the repo's code.
+- **Tokens:** a GitHub App credential per installed account (`github-app-<owner>`, from `github-branch-source`). Jenkins turns it into 1-hour installation tokens for checkout, PR comments and statuses. Only jobs the admin page created use it, recognised by their `<owner>_<repo>` name; repos configured in `jenkins.yaml` keep the `github-token` PAT. Checking whether the owner's credential exists isn't enough: the App can be installed on some of an owner's repos and not others, and GitHub then answers 403. The App's PKCS#1 key is converted to the PKCS#8 that Jenkins requires.
+- **Sync:** Save on the admin page runs one Groovy script in Jenkins' script console. It upserts the credentials (and `chatbot-reindex-secret`), creates or updates one job per repo with Job DSL, and deletes jobs it created earlier for repos now turned off. It only deletes jobs whose description carries its marker, never hand-made ones. Values go in as base64 JSON, never spliced into Groovy, and repo names are validated before they reach the Job DSL.
+- Run Tests now runs only when the repo has a `tests/` folder.
+
+**Trade-offs:** The chatbot holds Jenkins' admin password, over the internal network only, so the internet-facing chatbot is now a path to Jenkins admin. A narrower Jenkins user would need an authorization plugin (matrix-auth); leaving `JENKINS_ADMIN_PASSWORD` unset in the chatbot's environment turns the sync off. Scanner changes reach Jenkins only when its image is rebuilt, not when a PR changes them. That's the point of the change, but it surprises at first. Other languages' repos get the scanners (Gitleaks, Semgrep, Trivy, AI review); their unit tests are not run.
+
+---
+
 ## 2026-12-12 — Admin page, part 1: a GitHub App created from the browser
 
 **Context:** First-run setup took three hand-made GitHub credentials (a Jenkins PAT, a read-only chatbot PAT, an OAuth App) pasted into `.env` and into Jenkins' credential screens. It's slow, easy to get wrong (the same token ended up in every slot; credentials went into the wrong Jenkins), and long-lived tokens are the riskiest thing to hand out. The goal is an admin page where someone signs in, picks repositories, and the platform configures itself. Jenkins stays.
