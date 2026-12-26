@@ -144,13 +144,14 @@ def _ai_review_row(a):
     advisory_count = len(findings) - len(blocking)
     partial_suffix = ""
     if a.get("partial"):
-        partial_suffix = f" (partial: {a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed)"
+        why = f", {a['reason']}" if a.get("reason") else ""
+        partial_suffix = f" (partial: {a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed{why})"
     if blocking:
         return f"| AI Review | 🔴 {len(blocking)} blocking, {advisory_count} advisory{partial_suffix} | blocking |"
     if findings:
         return f"| AI Review | ⚠️ {len(findings)} advisory{partial_suffix} | advisory |"
     if a.get("partial"):
-        return f"| AI Review | ⚠️ partial ({a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed), 0 findings | advisory |"
+        return f"| AI Review | ⚠️ 0 findings{partial_suffix} | advisory |"
     return "| AI Review | ✅ clean | — |"
 
 

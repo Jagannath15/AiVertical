@@ -53,8 +53,8 @@
   .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
   .field label { font-size: 13px; font-weight: 600; }
   .field small { color: var(--muted); font-size: 12px; }
-  input[type=text] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); width: 100%; max-width: 380px; }
-  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  input[type=text], input[type=password], select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); width: 100%; max-width: 380px; }
+  input[type=text]:focus, input[type=password]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .radios { display: flex; gap: 16px; flex-wrap: wrap; }
   .radios label { font-weight: 500; display: flex; gap: 6px; align-items: center; }
   code, .cmd { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
@@ -87,6 +87,14 @@
   .switch input:disabled + span { opacity: .55; cursor: default; }
   .index { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
   .index.failed { color: var(--err-fg); }
+  .health { list-style: none; margin: 0 0 14px; padding: 0; }
+  .health li { display: grid; grid-template-columns: 22px 140px 1fr; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .health li:last-child { border-bottom: 0; }
+  .health .detail { color: var(--muted); overflow-wrap: anywhere; }
+  .health .ok { color: var(--ok-fg); } .health .warn { color: var(--warn-fg); } .health .error { color: var(--err-fg); }
+  @media (max-width: 520px) { .health li { grid-template-columns: 22px 1fr; } .health .detail { grid-column: 2; } }
+  .consent { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-bottom: 14px; }
+  .consent input { margin-top: 5px; }
   .sync { margin-top: 12px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
   .sync.ok { background: var(--ok-bg); color: var(--ok-fg); }
   .sync.err { background: var(--err-bg); color: var(--err-fg); }
@@ -201,6 +209,45 @@
     <div id="sync-status" class="sync" hidden></div>
     <p class="muted" id="env-repos" style="margin:12px 0 0;font-size:13px" hidden></p>
   </section>
+
+  <section class="card" id="llm-card" hidden>
+    <h2>AI model</h2>
+    <p>Writes the AI part of PR reviews and the chatbot's answers. Changes apply to the next question and the next review.</p>
+    <form id="llm-form">
+      <div class="field">
+        <label for="llm-provider">Provider</label>
+        <select id="llm-provider"></select>
+      </div>
+      <div class="field">
+        <label for="llm-url">API address</label>
+        <input type="text" id="llm-url" autocomplete="off" spellcheck="false" required>
+        <small id="llm-hint"></small>
+      </div>
+      <div class="field">
+        <label for="llm-model">Model</label>
+        <input type="text" id="llm-model" autocomplete="off" spellcheck="false" required>
+      </div>
+      <div class="field" id="llm-key-field">
+        <label for="llm-key">API key</label>
+        <input type="password" id="llm-key" autocomplete="new-password" spellcheck="false">
+        <small id="llm-key-note"></small>
+      </div>
+      <label class="consent" id="llm-consent-row"><input type="checkbox" id="llm-consent"><span id="llm-consent-text"></span></label>
+      <div class="actions">
+        <button class="btn" type="submit" id="llm-save">Save</button>
+        <button class="btn ghost" type="button" id="llm-test">Test</button>
+      </div>
+      <div id="llm-result" class="sync" role="status" hidden></div>
+      <p class="muted" id="llm-source" style="margin:12px 0 0;font-size:13px" hidden>These settings come from .env. Once you save here, this page's settings are used instead.</p>
+    </form>
+  </section>
+
+  <section class="card" id="health-card" hidden>
+    <h2>Health</h2>
+    <p class="muted" id="health-loading">Checking…</p>
+    <ul class="health" id="health-list"></ul>
+    <button class="btn ghost" type="button" id="health-refresh">Check again</button>
+  </section>
 </main>
 
 <script>
@@ -237,7 +284,7 @@ async function postJSON(url, body) {
 }
 
 function show(ids) {
-  for (const id of ["unlock", "create", "signin", "not-admin", "app-card", "repos-card"]) $(id).hidden = !ids.includes(id);
+  for (const id of ["unlock", "create", "signin", "not-admin", "app-card", "repos-card", "llm-card", "health-card"]) $(id).hidden = !ids.includes(id);
 }
 
 function defaultAppName() {
@@ -275,8 +322,10 @@ async function load() {
   $("app-owner").textContent = app.owner + (app.owner_type === "Organization" ? " (organization)" : "");
   $("app-settings").href = app.settings_url;
   $("install-link").href = app.install_url;
-  show(["app-card", "repos-card"]);
+  show(["app-card", "repos-card", "llm-card", "health-card"]);
   loadRepos();
+  loadLLM();
+  loadHealth();
 }
 
 // --- repositories ---
@@ -452,6 +501,132 @@ $("resync").addEventListener("click", () => {
   showError("repos-error", "");
   withBusy($("resync"), "Syncing…", () => postJSON("/admin/api/sync", {}));
 });
+
+// --- AI model ---
+
+const PROVIDERS = {
+  groq: { name: "Groq (free plan available)", url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", hint: "Create a key at console.groq.com." },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o", hint: "Create a key at platform.openai.com." },
+  ollama: { name: "Ollama on this server", url: "http://host.docker.internal:11434/v1", model: "", local: true, hint: "Code stays on this server. Use a model you have pulled with ollama pull." },
+  custom: { name: "Other (OpenAI-compatible)", url: "", model: "", hint: "The address usually ends in /v1." },
+};
+let llmSaved = null;
+
+for (const [id, p] of Object.entries(PROVIDERS)) $("llm-provider").append(new Option(p.name, id));
+
+const hostOf = (url) => { try { return new URL(url).host; } catch (_) { return ""; } };
+
+function updateLLMForm() {
+  $("llm-result").hidden = true;  // it was about the previous settings
+  const provider = PROVIDERS[$("llm-provider").value];
+  const where = hostOf($("llm-url").value.trim());
+  $("llm-hint").textContent = provider.hint;
+  $("llm-consent-row").hidden = Boolean(provider.local);
+  $("llm-consent-text").textContent = "Send code from reviewed pull requests, and code that matches chatbot questions, to "
+    + (where || "this provider") + ". Applies to every repository on this platform.";
+  const keep = llmSaved && llmSaved.has_key && where && hostOf(llmSaved.base_url) === where;
+  $("llm-key").placeholder = keep ? "Saved" : "";
+  $("llm-key-note").textContent = keep ? "Leave blank to keep the saved key." : (provider.local ? "Not needed for Ollama." : "Stored encrypted, and never shown again.");
+}
+
+function renderLLM(view) {
+  llmSaved = view;
+  const known = Object.keys(PROVIDERS).find((id) => PROVIDERS[id].url && PROVIDERS[id].url === view.base_url);
+  $("llm-provider").value = known || (view.base_url ? "custom" : "groq");
+  $("llm-url").value = view.base_url || PROVIDERS.groq.url;
+  $("llm-model").value = view.model || (view.base_url ? "" : PROVIDERS.groq.model);
+  $("llm-key").value = "";
+  $("llm-consent").checked = view.allow_cloud;
+  $("llm-source").hidden = view.source !== "env";
+  updateLLMForm();
+}
+
+function llmResult(ok, text) {
+  const box = $("llm-result");
+  box.className = "sync " + (ok ? "ok" : "err");
+  box.textContent = (ok ? "✓ " : "⚠ ") + text;
+  box.hidden = false;
+}
+
+async function loadLLM() {
+  try {
+    const resp = await fetch("/admin/api/llm");
+    if (!resp.ok) throw new Error();
+    renderLLM(await resp.json());
+  } catch (_) { llmResult(false, "Couldn't load the AI settings. Reload the page."); }
+}
+
+async function llmAction(button, label, work) {
+  const old = button.textContent;
+  $("llm-save").disabled = $("llm-test").disabled = true;
+  button.textContent = label;
+  $("llm-result").hidden = true;
+  try { await work({ base_url: $("llm-url").value, model: $("llm-model").value, api_key: $("llm-key").value, allow_cloud: $("llm-consent").checked }); }
+  catch (err) { llmResult(false, err.message); }
+  finally { button.textContent = old; $("llm-save").disabled = $("llm-test").disabled = false; }
+}
+
+$("llm-provider").addEventListener("change", () => {
+  const p = PROVIDERS[$("llm-provider").value];
+  $("llm-url").value = p.url;
+  $("llm-model").value = p.model;
+  $("llm-key").value = "";
+  $("llm-consent").checked = false;
+  updateLLMForm();
+});
+$("llm-url").addEventListener("input", () => { $("llm-consent").checked = false; updateLLMForm(); });
+
+$("llm-test").addEventListener("click", () => {
+  if (!$("llm-form").reportValidity()) return;
+  llmAction($("llm-test"), "Testing…", async (body) => {
+    const r = await postJSON("/admin/api/llm/test", body);
+    llmResult(r.ok, r.message);
+  });
+});
+
+$("llm-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  llmAction($("llm-save"), "Saving…", async (body) => {
+    const r = await postJSON("/admin/api/llm", body);
+    renderLLM(r.llm);
+    renderSync(r.last_sync);
+    if (r.last_sync.ok) llmResult(true, "Saved. The chatbot and Jenkins use it from now on.");
+    else llmResult(false, "Saved for the chatbot, but Jenkins didn't get it: " + r.last_sync.message);
+    loadHealth();
+  });
+});
+
+// --- health ---
+
+const HEALTH_ICONS = { ok: "✓", warn: "!", error: "✕" };
+const HEALTH_WORDS = { ok: "Working", warn: "Needs attention", error: "Problem" };
+
+async function loadHealth() {
+  $("health-refresh").disabled = true;
+  $("health-loading").textContent = "Checking…";
+  $("health-loading").hidden = false;
+  try {
+    const resp = await fetch("/admin/api/health");
+    if (!resp.ok) throw new Error();
+    const rows = (await resp.json()).checks.map((c) => {
+      const li = document.createElement("li");
+      const icon = document.createElement("b");
+      icon.className = c.state; icon.textContent = HEALTH_ICONS[c.state];
+      icon.setAttribute("role", "img"); icon.setAttribute("aria-label", HEALTH_WORDS[c.state]);
+      const name = document.createElement("span");
+      name.textContent = c.name;
+      const detail = document.createElement("span");
+      detail.className = "detail"; detail.textContent = c.detail;
+      li.append(icon, name, detail);
+      return li;
+    });
+    $("health-list").replaceChildren(...rows);
+    $("health-loading").hidden = true;
+  } catch (_) { $("health-loading").textContent = "The health check failed. Is the chatbot running?"; }
+  finally { $("health-refresh").disabled = false; }
+}
+
+$("health-refresh").addEventListener("click", loadHealth);
 
 $("unlock-form").addEventListener("submit", async (e) => {
   e.preventDefault();

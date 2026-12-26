@@ -5,6 +5,8 @@ One sync makes Jenkins match the admin page:
 - a GitHub App credential per account the App is installed on
   (`github-app-<owner>`); Jenkins turns it into 1-hour installation tokens,
 - the `chatbot-reindex-secret` credential,
+- the AI model, if it was set on the admin page: the `llm-api-key` credential
+  and the LLM_* variables, for every job,
 - one multibranch job per repo with PR review on, running the shared
   pipeline (managed file `aivertical-pr-review`, see jenkins.yaml),
 - and it deletes jobs it created earlier for repos now turned off.
@@ -50,7 +52,8 @@ def to_pkcs8(pem: str) -> str:
                              serialization.NoEncryption()).decode()
 
 
-def build_payload(app_id: int, pem: str, review_repos: list, reindex_secret: str) -> dict:
+def build_payload(app_id: int, pem: str, review_repos: list, reindex_secret: str,
+                  llm: dict = None) -> dict:
     repos = sorted({r.lower() for r in review_repos})
     bad = [r for r in repos if not _REPO_RE.match(r)]
     if bad:
@@ -61,6 +64,13 @@ def build_payload(app_id: int, pem: str, review_repos: list, reindex_secret: str
         "marker": MANAGED_MARKER,
         "app": {"id": str(app_id), "pem": to_pkcs8(pem), "owners": owners},
         "reindex_secret": reindex_secret,
+        # None (nothing saved on the admin page) leaves Jenkins' own settings alone.
+        "llm": llm and {
+            # The pipeline requires the credential, also for a local model without a key.
+            "api_key": llm["api_key"] or "not-needed",
+            "env": {"LLM_BASE_URL": llm["base_url"], "LLM_MODEL": llm["model"],
+                    "LLM_ALLOW_CLOUD": "true" if llm["allow_cloud"] else "false"},
+        },
         "jobs": [{"name": job_name(r), "repo": r, "credentials": credentials_id(r.split("/")[0])} for r in repos],
     }
 
@@ -72,6 +82,7 @@ import groovy.json.JsonSlurper
 import com.cloudbees.plugins.credentials.CredentialsScope
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider
 import com.cloudbees.plugins.credentials.domains.Domain
+import hudson.slaves.EnvironmentVariablesNodeProperty
 import hudson.util.Secret
 import javaposse.jobdsl.dsl.DslScriptLoader
 import javaposse.jobdsl.plugin.JenkinsJobManagement
@@ -106,6 +117,19 @@ if (data.reindex_secret) {
 }
 
 def jenkins = Jenkins.get()
+if (data.llm) {
+    upsert(new StringCredentialsImpl(CredentialsScope.GLOBAL, "llm-api-key",
+        data.marker + ": AI model key", Secret.fromString(data.llm.api_key)))
+    // Global variables win over the container's LLM_* from docker-compose.yml.
+    def properties = jenkins.getGlobalNodeProperties()
+    def variables = properties.get(EnvironmentVariablesNodeProperty)
+    if (variables == null) {
+        variables = new EnvironmentVariablesNodeProperty([])
+        properties.add(variables)
+    }
+    data.llm.env.each { name, value -> variables.getEnvVars().put(name, value) }
+    jenkins.save()
+}
 def wanted = data.jobs.collect { it.name } as Set
 data.jobs.each { j ->
     def existed = jenkins.getItem(j.name) != null
@@ -158,11 +182,14 @@ class JenkinsClient:
         self._opener = opener or urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def _call(self, path: str, data: bytes = None, headers: dict = None) -> bytes:
+    def _call(self, path: str, data: bytes = None, headers: dict = None, timeout: int = TIMEOUT_SECONDS) -> bytes:
         req = urllib.request.Request(self.url + path, data=data, headers={**self._headers, **(headers or {})},
                                      method="POST" if data is not None else "GET")
-        with self._opener.open(req, timeout=TIMEOUT_SECONDS) as resp:
+        with self._opener.open(req, timeout=timeout) as resp:
             return resp.read()
+
+    def count_jobs(self) -> int:
+        return len(json.loads(self._call("/api/json?tree=jobs[name]", timeout=10)).get("jobs", []))
 
     def run_groovy(self, script: str, **bindings) -> str:
         crumb = json.loads(self._call("/crumbIssuer/api/json"))

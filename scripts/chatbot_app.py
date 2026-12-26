@@ -106,6 +106,9 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
         https_only=settings.public_url.startswith("https://"),
     )
 
+    # Asked per question, so a change on the admin page applies at once.
+    llm_config = admin.llm_config if admin is not None else (lambda: settings.llm_config)
+
     def user_repos(user: str) -> set:
         # Intersection, recomputed per request: a repo switched off
         # stops being askable immediately, whatever the cache says.
@@ -201,7 +204,7 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
         p = prepare(body, request)
         kwargs = {"llm": services.llm} if services.llm else {}
         result = answer_question(p["question"], p["chunks"], p["graph_text"], p["mode"],
-                                 settings.llm_config, **kwargs)
+                                 llm_config(), **kwargs)
         result["repo_id"] = p["repo_id"]
         result["used_graph"] = p["graph_text"] is not None
         return result
@@ -213,7 +216,7 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
 
         def ndjson():
             for event in stream_answer(p["question"], p["chunks"], p["graph_text"], p["mode"],
-                                       settings.llm_config, **kwargs):
+                                       llm_config(), **kwargs):
                 if event["type"] == "meta":
                     event.update(repo_id=p["repo_id"], used_graph=p["graph_text"] is not None)
                 yield json.dumps(event) + "\n"

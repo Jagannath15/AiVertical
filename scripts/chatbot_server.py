@@ -104,6 +104,7 @@ def build_services(settings: Settings, admin=None, env=os.environ):
         enabled=lambda repo_id: repo_id in configured_repos())
     if admin is not None:
         admin.index_jobs = jobs
+        admin.count_collections = lambda: len(qdrant.get_collections().collections)
         jobs.start_checking(app_repos, lambda repo_id: admin.client().head_commit(repo_id),
                             lambda repo_id: head_commit(clone_dir_for(repo_id)))
 

@@ -160,7 +160,8 @@ It asks for:
 
 It also **generates** the Jenkins admin password and the two chatbot secrets.
 
-**Choosing the LLM:**
+**Choosing the LLM** (or skip this and set it later on the admin page, under
+**AI model**; what you save there replaces these values):
 
 | Option | LLM_BASE_URL | LLM_MODEL | LLM_API_KEY | LLM_ALLOW_CLOUD |
 |---|---|---|---|---|

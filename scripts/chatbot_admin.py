@@ -21,12 +21,14 @@ import secrets
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
+from scripts import chatbot_llm
 from scripts.chatbot_auth import exchange_code_for_username, is_valid_username
 from scripts.github_app import (GitHubAppClient, GitHubAppError, build_manifest, convert_manifest,
                                 install_url, is_valid_app_name, manifest_form_action)
@@ -40,6 +42,8 @@ APP_SECRETS_KEY = "github_app.secrets"  # client_secret + private key, encrypted
 ADMINS_KEY = "admin.users"
 REPOS_KEY = "repos"                     # repo_id -> {"review": bool, "chat": bool}
 LAST_SYNC_KEY = "jenkins.last_sync"
+LLM_KEY = "llm"                         # base_url, model, api_key, allow_cloud; encrypted
+HEALTH_TIMEOUT_SECONDS = 20
 ADMIN_CACHE_SECONDS = 5 * 60
 ADMIN_FAILED_CHECK_CACHE_SECONDS = 60
 MAX_REPOS_CHECKED = 50
@@ -63,6 +67,7 @@ class AdminBackend:
         self._exchange = exchange
         self._clock = clock
         self.index_jobs = None  # chatbot_index_jobs.IndexJobs, set by the server
+        self.count_collections = None  # () -> int, asks Qdrant; set by the server
         self._client = None
         self._admin_cache = {}  # username -> (expires_at, bool)
         self._lock = threading.Lock()
@@ -222,16 +227,21 @@ class AdminBackend:
     def sync_jenkins(self, installed: dict = None) -> dict:
         """Makes Jenkins match the settings. The outcome is stored, so the
         page can show the last sync even after a reload."""
+        if installed is None:
+            try:
+                installed = self.client().installed_repos()
+            except Exception:
+                log.exception("listing the GitHub App's repositories failed")
+                return self._synced({"ok": False, "message": "Couldn't list the App's repositories on GitHub."})
         if self._jenkins is None:
             outcome = {"ok": False, "message": "Jenkins isn't connected: set JENKINS_ADMIN_PASSWORD "
                                                "for the chatbot service."}
         else:
-            installed = installed if installed is not None else self.client().installed_repos()
             review = [r for r, v in self.repo_settings().items() if v.get("review") and r in installed]
             app = self.app_config()
             try:
                 payload = build_payload(app["id"], self._store.get(APP_SECRETS_KEY)["pem"], review,
-                                        self._settings.reindex_secret)
+                                        self._settings.reindex_secret, llm=self._store.get(LLM_KEY))
                 result = self._jenkins_sync(self._jenkins, payload)
                 ok = not result.get("errors")
                 outcome = {"ok": ok, "result": result,
@@ -239,12 +249,94 @@ class AdminBackend:
             except Exception as e:
                 log.exception("Jenkins sync failed")
                 outcome = {"ok": False, "message": f"Couldn't reach Jenkins: {type(e).__name__}"}
+        return self._synced(outcome)
+
+    def _synced(self, outcome: dict) -> dict:
         outcome["at"] = time.time()
         self._store.set(LAST_SYNC_KEY, outcome)
         return outcome
 
     def last_sync(self) -> Optional[dict]:
         return self._store.get(LAST_SYNC_KEY)
+
+    # --- AI model ---
+
+    def llm_config(self) -> dict:
+        """What to call the AI with: the admin page's settings, else .env's."""
+        return self._store.get(LLM_KEY) or self._settings.llm_config
+
+    def llm_view(self) -> dict:
+        """The settings without the key."""
+        config = self.llm_config()
+        return {"base_url": config.get("base_url", ""), "model": config.get("model", ""),
+                "allow_cloud": bool(config.get("allow_cloud")), "has_key": bool(config.get("api_key")),
+                "source": "page" if self._store.get(LLM_KEY) else "env"}
+
+    def resolve_llm(self, base_url: str, model: str, api_key: str, allow_cloud: bool) -> dict:
+        return chatbot_llm.resolve(base_url, model, api_key, allow_cloud, self.llm_config())
+
+    def save_llm(self, config: dict) -> dict:
+        """Used by the chatbot from the next question on, and by Jenkins from
+        the next build on."""
+        self._store.set(LLM_KEY, config, secret=True)
+        return self.sync_jenkins()
+
+    # --- health ---
+
+    def _check_github(self):
+        count = len(self.client().installed_repos())
+        if not count:
+            return "warn", "Connected, but the App isn't installed on any repository."
+        return "ok", f"The App can reach {count} repositor{'y' if count == 1 else 'ies'}"
+
+    def _check_jenkins(self):
+        if self._jenkins is None:
+            return "warn", "Not connected: set JENKINS_ADMIN_PASSWORD for the chatbot service."
+        jobs = self._jenkins.count_jobs()
+        last = self.last_sync()
+        if last and not last["ok"]:
+            return "error", "Running, but the last sync failed. Use “Sync Jenkins again” under Repositories."
+        return "ok", f"Running, {jobs} review job{'' if jobs == 1 else 's'}"
+
+    def _check_qdrant(self):
+        self.count_collections()
+        return "ok", "Running"
+
+    def _check_indexing(self):
+        status = self.index_status()
+        states = [(s or {}).get("state") for s in status.values()]
+        failed = sorted(r for r, s in status.items() if s and s["state"] == "failed")
+        if failed:
+            return "error", f"Failed for {', '.join(failed)}. See the chatbot's log."
+        busy = sum(s in ("queued", "indexing") for s in states)
+        if busy:
+            return "ok", f"Working on {busy} of {len(states)}"
+        if not states:
+            return "ok", "No repository switched on for the chatbot"
+        return "ok", f"{states.count('ready')} of {len(states)} ready"
+
+    def health(self) -> list:
+        """One entry per part of the platform, checked at the same time."""
+        checks = [
+            ("GitHub App", self._check_github, "GitHub didn't answer, or refused the App."),
+            ("Jenkins", self._check_jenkins, "Jenkins didn't answer, or refused the password."),
+            ("AI model", lambda: chatbot_llm.check(self.llm_config()), "The check failed."),
+            ("Search database", self._check_qdrant, "Qdrant didn't answer. The chatbot can't search."),
+            ("Chatbot index", self._check_indexing, "The check failed."),
+        ]
+        pool = ThreadPoolExecutor(len(checks))
+        deadline = time.monotonic() + HEALTH_TIMEOUT_SECONDS
+        futures = [pool.submit(check) for _, check, _ in checks]
+        out = []
+        for (name, _, failed), future in zip(checks, futures):
+            try:
+                state, detail = future.result(timeout=max(0, deadline - time.monotonic()))
+            except Exception:
+                log.warning("health check failed: %s", name, exc_info=True)
+                state, detail = "error", failed
+            out.append({"name": name, "state": state, "detail": detail})
+        pool.shutdown(wait=False)
+        return out
 
     # --- who is admin ---
 
@@ -306,6 +398,13 @@ class ReposBody(BaseModel):
     repos: dict[str, RepoSettingsBody]
 
 
+class LLMBody(BaseModel):
+    base_url: str
+    model: str
+    api_key: str = ""  # blank = keep the saved one (same server only)
+    allow_cloud: bool = False
+
+
 def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -> None:
 
     def session_user(request: Request) -> Optional[str]:
@@ -357,6 +456,35 @@ def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -
         require_admin(request)
         admin.sync_jenkins()
         return repos_view()
+
+    def resolve_llm(body: LLMBody) -> dict:
+        try:
+            return admin.resolve_llm(body.base_url, body.model, body.api_key, body.allow_cloud)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.get("/admin/api/llm")
+    def get_llm(request: Request):
+        require_admin(request)
+        return admin.llm_view()
+
+    @app.post("/admin/api/llm")
+    def save_llm(body: LLMBody, request: Request):
+        user = require_admin(request)
+        config = resolve_llm(body)
+        last_sync = admin.save_llm(config)
+        log.info("%s set the AI model to %s at %s", user, config["model"], config["base_url"])
+        return {"llm": admin.llm_view(), "last_sync": last_sync}
+
+    @app.post("/admin/api/llm/test")
+    def test_llm(body: LLMBody, request: Request):
+        require_admin(request)
+        return chatbot_llm.try_chat(resolve_llm(body))
+
+    @app.get("/admin/api/health")
+    def health(request: Request):
+        require_admin(request)
+        return {"checks": admin.health()}
 
     @app.get("/admin")
     def admin_page():

@@ -92,7 +92,9 @@ are typed without echo), suggests `GH_REPO` from your git remote, and **generate
 Safe to re-run: it never overwrites a value you've already set, it only fills
 blanks. Press Enter to keep the value shown in `[brackets]`.
 
-**LLM choices** (both the AI review and chatbot answers):
+**LLM choices** (both the AI review and chatbot answers). You can skip these and
+set the model on the admin page later, under **AI model**. Once saved there, the
+`LLM_*` values in `.env` are no longer used:
 
 | You want | `LLM_BASE_URL` | `LLM_ALLOW_CLOUD` | `LLM_API_KEY` |
 |---|---|---|---|
@@ -148,7 +150,7 @@ Add Credentials** and add:
 | `github-checkout` | Username with password | your GitHub username / the step 1 token | cloning the repo (**required**) |
 | `github-token` | Secret text | the **same** step 1 token | PR comment and status check (**required**) |
 | `chatbot-reindex-secret` | Secret text | `CHATBOT_REINDEX_SECRET` from `.env` | reindex after each merge to main |
-| `llm-api-key` | Secret text | your `LLM_API_KEY` (`ollama` for a local Ollama) | the AI review stage, cloud or local |
+| `llm-api-key` | Secret text | your `LLM_API_KEY` (`ollama` for a local Ollama) | the AI review stage, cloud or local. Not needed if you set the model on the admin page |
 
 The same token goes in twice on purpose: the git checkout and the Jenkinsfile
 need different credential types (MANUAL_STEPS §2). The last two are optional:

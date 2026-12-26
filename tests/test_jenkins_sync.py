@@ -126,3 +126,13 @@ def test_bad_binding_names_are_refused():
     client = JenkinsClient("http://jenkins:8080", "admin", "pw", opener=FakeOpener("{}"))
     with pytest.raises(ValueError):
         client.run_groovy("println 1", **{"x = 1; evil": "v"})
+
+
+def test_ai_settings_reach_jenkins_only_when_saved_on_the_admin_page(pkcs1_pem):
+    assert build_payload(42, pkcs1_pem, [], "")["llm"] is None
+    llm = {"base_url": "http://ollama:11434/v1", "model": "m", "api_key": "", "allow_cloud": False}
+    # The pipeline fails without the credential, so a keyless model gets a stand-in.
+    assert build_payload(42, pkcs1_pem, [], "", llm=llm)["llm"] == {
+        "api_key": "not-needed",
+        "env": {"LLM_BASE_URL": "http://ollama:11434/v1", "LLM_MODEL": "m", "LLM_ALLOW_CLOUD": "false"}}
+    assert "if (data.llm)" in SYNC_GROOVY

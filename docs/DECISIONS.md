@@ -4,6 +4,22 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Admin page, part 4: AI model and health; AI reviews wait for rate limits
+
+**Context:** The AI model lived in `.env`, and its key had to be typed into Jenkins as well. Nothing showed which part of the platform was broken. AI reviews of large PRs covered only a few parts (3 of 27 on one PR), with no reason given: Groq's free plan allows 8,000 tokens a minute, and the review sent everything at once and dropped every part the provider refused.
+
+**Decision:**
+- **AI model form.** Saved settings are encrypted, apply from the next question, and replace all `LLM_*` values from `.env`. The Jenkins sync sets the `llm-api-key` credential and global `LLM_*` variables, which win over the container's. Until something is saved here, Jenkins' settings are left alone.
+- **The saved key only ever goes to its own server.** A different scheme, host or port needs a new key; otherwise any admin could read the key by pointing the address at their own server. Redirects are not followed, and raw provider replies are never shown.
+- **Consent.** The checkbox for sending code to a cloud provider is the page's equivalent of `LLM_ALLOW_CLOUD=true`, and changing the address clears it.
+- **Health panel.** GitHub App, Jenkins, AI model, Qdrant and indexing, checked in parallel. The AI check lists models, so it uses no tokens.
+- **AI review.** On HTTP 429 it waits as long as the provider asks and retries, for up to 15 minutes in total (was 10). On 413 it splits the part. Test files go last. The PR comment says why anything was left out.
+- **Long new files** are now split instead of cut off after 300 lines, which had been counted as fully reviewed. A file sent in parts is also scanned for secrets as a whole, because a cut could run through a key.
+
+**Trade-offs:** Any admin (including an admin of a single repo) chooses where code from every repo is sent. An address on the internal network is allowed, since that is where a local model runs. A review waiting for a rate limit occupies one of Jenkins' two executors. A free plan can still leave a very large PR partly reviewed.
+
+---
+
 ## 2026-12-26 — Pull requests opened late are reviewed too
 
 **Context:** Jenkins builds a commit once, about a minute after the push. If no PR was open by then, the pipeline stopped as NOT_BUILT, and opening the PR later triggered nothing. The PR stayed unreviewed, with no comment or status, until the next push.

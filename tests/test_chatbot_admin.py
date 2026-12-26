@@ -381,3 +381,91 @@ def test_index_status_is_admin_only():
     http, *_ = admin_with_repos()
     assert http.get("/admin/api/index-status").status_code == 200
     assert TestClient(http.app).get("/admin/api/index-status").status_code == 401
+
+
+# --- AI model ---
+
+GROQ = {"base_url": "https://api.groq.com/openai/v1/", "model": "m1", "api_key": "k-groq", "allow_cloud": True}
+
+
+def test_ai_settings_start_from_env_and_never_show_the_key():
+    http, backend, store, _, sync = admin_with_repos()
+    view = http.get("/admin/api/llm").json()
+    assert view == {"base_url": "http://localhost:11434/v1", "model": "m", "allow_cloud": False,
+                    "has_key": False, "source": "env"}
+    resp = http.post("/admin/api/llm", json=GROQ)
+    assert resp.json()["llm"] == {"base_url": "https://api.groq.com/openai/v1", "model": "m1", "allow_cloud": True,
+                                  "has_key": True, "source": "page"}
+    assert "k-groq" not in resp.text
+    assert b"k-groq" not in "".join(store._db.iterdump()).encode()
+    assert backend.llm_config()["api_key"] == "k-groq"
+    assert sync.payloads[-1]["llm"]["api_key"] == "k-groq"
+
+
+def test_saved_key_is_kept_for_the_same_server_only():
+    http, backend, *_ = admin_with_repos()
+    http.post("/admin/api/llm", json=GROQ)
+    same = http.post("/admin/api/llm", json={**GROQ, "model": "m2", "api_key": ""})
+    assert same.status_code == 200 and backend.llm_config()["api_key"] == "k-groq"
+    for url in ("https://evil.example/v1", "https://api.groq.com:8443/openai/v1", "https://api.groq.com.evil.example/v1"):
+        for path in ("/admin/api/llm", "/admin/api/llm/test"):
+            resp = http.post(path, json={**GROQ, "base_url": url, "api_key": ""})
+            assert resp.status_code == 400 and "API key" in resp.json()["detail"]
+    http.post("/admin/api/llm", json={"base_url": "http://ollama:11434/v1", "model": "q"})
+    assert backend.llm_config()["api_key"] == ""
+
+
+@pytest.mark.parametrize("change", [
+    {"allow_cloud": False}, {"base_url": "http://api.groq.com/v1"}, {"base_url": "file:///etc/passwd"},
+    {"base_url": "https://user:pw@api.groq.com/v1"}, {"base_url": "https://api.groq.com/v1?x=1"},
+    {"base_url": "http://169.254.169.254/v1"}, {"base_url": "https://x:99999/v1"}, {"base_url": ""},
+    {"model": ""}, {"model": "a b"}, {"api_key": "a\nb"}, {"api_key": ""}])
+def test_bad_ai_settings_are_refused_and_not_saved(change):
+    http, backend, *_ = admin_with_repos()
+    assert http.post("/admin/api/llm", json={**GROQ, **change}).status_code == 400
+    assert backend.llm_view()["source"] == "env"
+
+
+def test_ai_settings_survive_a_failed_jenkins_sync():
+    http, backend, *_ = admin_with_repos(sync=FakeSync(error=OSError("down")))
+    resp = http.post("/admin/api/llm", json=GROQ).json()
+    assert resp["llm"]["source"] == "page" and resp["last_sync"]["ok"] is False
+
+
+def test_chat_uses_the_saved_ai_settings():
+    http, backend, *_ = admin_with_repos()
+    http.post("/admin/api/llm", json=GROQ)
+    seen = []
+    svc = _services()
+    svc.llm = lambda messages, base_url, model, key: seen.append((base_url, model, key)) or "hi"
+    chat = TestClient(create_public_app(backend._settings, svc, backend))
+    chat.cookies = http.cookies
+    chat.post("/api/ask", json={"repo_id": "org/a", "question": "q", "mode": "explain"})
+    assert seen == [("https://api.groq.com/openai/v1", "m1", "k-groq")]
+
+
+# --- health ---
+
+def test_health_reports_each_part_and_hides_raw_errors(monkeypatch):
+    jenkins = MagicMock()
+    jenkins.count_jobs.side_effect = OSError("secret detail")
+    http, backend, *_ = admin_with_repos(jenkins=jenkins)
+    backend.count_collections = lambda: 1
+    monkeypatch.setattr("scripts.chatbot_llm.check", lambda config: ("warn", "no model"))
+    resp = http.get("/admin/api/health")
+    states = {c["name"]: c["state"] for c in resp.json()["checks"]}
+    assert states == {"GitHub App": "ok", "Jenkins": "error", "AI model": "warn", "Search database": "ok",
+                      "Chatbot index": "ok"}
+    assert "secret detail" not in resp.text
+
+
+def test_ai_and_health_routes_are_admin_only():
+    http, backend, _, exchange, _ = admin_with_repos()
+    exchange.return_value = "mallory"
+    stranger = TestClient(http.app)
+    for expected in (401, 403):
+        assert stranger.get("/admin/api/llm").status_code == expected
+        assert stranger.get("/admin/api/health").status_code == expected
+        assert stranger.post("/admin/api/llm", json=GROQ).status_code == expected
+        assert stranger.post("/admin/api/llm/test", json=GROQ).status_code == expected
+        sign_in(stranger)
