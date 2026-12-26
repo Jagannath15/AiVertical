@@ -13,18 +13,27 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 
 from scripts.call_graph import build_graph, callers_of
 from scripts import xlang_call_graph
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TIMEOUT_SECONDS = 30
-TOTAL_BUDGET_SECONDS = 600
+# Mostly waiting for rate limits: a free plan reviews about two chunks a
+# minute. Must leave the other stages room in the pipeline's 30 minutes.
+TOTAL_BUDGET_SECONDS = 900
+DEFAULT_RATE_LIMIT_WAIT_SECONDS = 20
+MIN_LINES_TO_SPLIT = 20
 MAX_CALLERS_SHOWN = 10
+# Sent on every LLM request. Some providers (e.g. Groq, behind Cloudflare)
+# reject urllib's default "Python-urllib/x.y" agent with 403 / error 1010.
+LLM_USER_AGENT = "AiVertical/1.0"
 
 _REVIEWABLE_PATTERNS = [
     "*.py", "*.js", "*.ts", "*.go", "*.java", "*.rb", "*.c", "*.cpp", "*.cs",
-    "*.php", "*.sh", "Dockerfile", "Jenkinsfile",
+    "*.php", "*.sh", "*.jsx", "*.tsx", "*.dart", "*.kt", "*.swift", "*.rs",
+    "Dockerfile", "Jenkinsfile",
 ]
 
 _VALID_SEVERITIES = {"low", "medium", "high"}
@@ -38,6 +47,9 @@ _FINDING_SYSTEM_PROMPT = (
     "An empty array [] means no findings."
 )
 
+_TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[^./]+$", re.I)
+
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -79,6 +91,26 @@ def _split_hunks(diff_text: str) -> list:
     return hunks
 
 
+def _split_hunk(hunk: str, max_lines: int) -> list:
+    """Cuts one long hunk (typically a new file) into hunks of at most
+    max_lines, each with its own header so line numbers stay right."""
+    lines = hunk.splitlines(keepends=True)
+    match = _HUNK_RE.match(lines[0])
+    if not match:
+        return ["".join(lines[:max_lines])]
+    old, new = int(match.group(1)), int(match.group(2))
+    size = max(1, max_lines - 1)
+    pieces = []
+    for i in range(1, len(lines), size):
+        body = lines[i:i + size]
+        old_count = sum(not line.startswith(("+", "\\")) for line in body)
+        new_count = sum(not line.startswith(("-", "\\")) for line in body)
+        pieces.append(f"@@ -{old},{old_count} +{new},{new_count} @@\n" + "".join(body))
+        old += old_count
+        new += new_count
+    return pieces
+
+
 def build_chunks(file_diffs: dict, max_lines: int = 300) -> list:
     chunks = []
     for file_path, diff_text in file_diffs.items():
@@ -93,12 +125,10 @@ def build_chunks(file_diffs: dict, max_lines: int = 300) -> list:
         for hunk in hunks:
             hunk_line_count = len(hunk.splitlines())
             if hunk_line_count > max_lines:
-                # Single hunk alone exceeds the cap - truncate as a last resort.
                 if current_lines:
                     packed.append("".join(current_lines))
                     current_lines = []
-                truncated = "\n".join(hunk.splitlines()[:max_lines])
-                packed.append(truncated)
+                packed.extend(_split_hunk(hunk, max_lines))
                 continue
             candidate = current_lines + hunk.splitlines(keepends=True)
             if len(candidate) > max_lines and current_lines:
@@ -115,6 +145,16 @@ def build_chunks(file_diffs: dict, max_lines: int = 300) -> list:
         ]
         chunks.extend(file_chunks)
     return chunks
+
+
+def split_chunk(chunk: dict) -> list:
+    """Smaller chunks for one the provider refused as too large, or [] when
+    it can't get any smaller."""
+    lines = len(chunk["diff"].splitlines())
+    if lines < MIN_LINES_TO_SPLIT:
+        return []
+    parts = build_chunks({chunk["file"]: chunk["diff"]}, max_lines=lines // 2 + 1)
+    return parts if len(parts) > 1 else []
 
 
 def get_changed_files(merge_base: str) -> list:
@@ -263,9 +303,25 @@ def _normalize_finding(item):
     return {"file": file_, "line": line, "severity": severity, "category": category, "message": message}
 
 
+class LLMRefused(Exception):
+    """The provider answered, but with an HTTP error."""
+    def __init__(self, status: int, retry_after=None):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+        self.retry_after = retry_after  # seconds, or None
+
+
+def _retry_after(headers):
+    try:
+        return max(1.0, float(headers.get("retry-after")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def call_llm(prompt: str, base_url: str, model: str, api_key: str, timeout: int = TIMEOUT_SECONDS):
     """Returns a normalized findings list (possibly empty), or None on any
-    network/timeout/parse failure. None and [] are deliberately distinct:
+    network/timeout/parse failure. Raises LLMRefused when the provider answers
+    with an HTTP error, so the caller can wait or split. None and [] are deliberately distinct:
     None means 'this chunk was never reviewed', [] means 'reviewed, nothing
     found' - callers must not conflate the two (see main())."""
     url = f"{base_url.rstrip('/')}/chat/completions"
@@ -277,7 +333,8 @@ def call_llm(prompt: str, base_url: str, model: str, api_key: str, timeout: int 
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     try:
@@ -288,8 +345,68 @@ def call_llm(prompt: str, base_url: str, model: str, api_key: str, timeout: int 
         if not isinstance(raw, list):
             return None
         return [n for n in (_normalize_finding(item) for item in raw) if n is not None]
+    except urllib.error.HTTPError as e:
+        raise LLMRefused(e.code, _retry_after(e.headers))
     except Exception:
         return None
+
+
+def review_chunks(chunks: list, ask, clock=time.monotonic, sleep=time.sleep) -> dict:
+    """Reviews chunks one by one: waits when the provider's rate limit is
+    reached, and splits a chunk it calls too large. `ask(chunk)` returns
+    what call_llm does. Stops when TOTAL_BUDGET_SECONDS would be exceeded."""
+    todo = deque(chunks)
+    total = len(todo)
+    findings, reviewed, secret_skipped = [], 0, 0
+    reasons = []
+
+    def note(reason):
+        if reason not in reasons:
+            reasons.append(reason)
+
+    deadline = clock() + TOTAL_BUDGET_SECONDS
+    while todo:
+        if clock() >= deadline:
+            note("time limit reached")
+            break
+        chunk = todo.popleft()
+        if chunk.get("secret") or chunk_contains_secret(chunk["diff"]):
+            secret_skipped += 1
+            note("possible secrets not sent")
+            continue
+        try:
+            result = ask(chunk)
+        except LLMRefused as e:
+            if e.status == 429:
+                wait = e.retry_after or DEFAULT_RATE_LIMIT_WAIT_SECONDS
+                if clock() + wait >= deadline:
+                    note("AI provider's rate limit reached")
+                    break
+                print(f"AI review: rate limit, waiting {wait:.0f}s ({reviewed}/{total} parts done)", flush=True)
+                sleep(wait)
+                todo.appendleft(chunk)
+                continue
+            if e.status == 413:
+                parts = split_chunk(chunk)
+                if parts:
+                    todo.extendleft(reversed(parts))
+                    total += len(parts) - 1
+                else:
+                    note("some parts too large for the AI provider")
+                continue
+            print(f"AI review: the provider answered HTTP {e.status}", flush=True)
+            note(f"AI provider error (HTTP {e.status})")
+            if e.status in (401, 403, 404):
+                break  # wrong key, model or address: the rest would fail too
+            continue
+        if result is None:
+            note("AI provider unavailable or invalid response")
+        else:
+            reviewed += 1
+            findings.extend(result)
+    print(f"AI review: {reviewed}/{total} parts reviewed" + (f" ({'; '.join(reasons)})" if reasons else ""), flush=True)
+    return {"findings": findings, "reviewed": reviewed, "total": total,
+            "secret_skipped": secret_skipped, "reason": "; ".join(reasons)}
 
 
 def main():
@@ -306,9 +423,16 @@ def main():
             json.dump({"skipped": True, "reason": "cloud LLM not allowed (LLM_ALLOW_CLOUD=false)"}, f)
         return
 
-    changed_files = get_changed_files(merge_base)
+    # Tests last: if time runs out, they are what goes unreviewed.
+    changed_files = sorted(get_changed_files(merge_base), key=lambda f: bool(_TEST_PATH_RE.search(f)))
     file_diffs = {f: get_file_diff(f, merge_base) for f in changed_files}
     chunks = build_chunks(file_diffs)
+    # A cut can run through a multi-line key, leaving two halves that no longer
+    # look like a secret - so a file sent in parts is also scanned whole.
+    split_files = {c["file"] for c in chunks if c["chunk_count"] > 1}
+    with_secret = {f for f in split_files if chunk_contains_secret(file_diffs[f])}
+    for c in chunks:
+        c["secret"] = c["file"] in with_secret
 
     graph = None
     xlang_index = None
@@ -323,24 +447,12 @@ def main():
             except Exception:
                 xlang_index = None
 
-    all_findings = []
-    chunks_reviewed = 0
-    secret_skipped = 0
-    deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
-    for chunk in chunks:
-        if time.monotonic() >= deadline:
-            break
-        if chunk_contains_secret(chunk["diff"]):
-            secret_skipped += 1
-            continue
-        prompt = build_prompt(chunk, graph, xlang_index)
-        findings = call_llm(prompt, base_url, model, api_key)
-        if findings is not None:
-            chunks_reviewed += 1
-            all_findings.extend(findings)
-
-    chunks_total = len(chunks)
-    result = {"skipped": False, "findings": all_findings}
+    outcome = review_chunks(
+        chunks, lambda chunk: call_llm(build_prompt(chunk, graph, xlang_index), base_url, model, api_key))
+    chunks_reviewed = outcome["reviewed"]
+    chunks_total = outcome["total"]
+    secret_skipped = outcome["secret_skipped"]
+    result = {"skipped": False, "findings": outcome["findings"]}
 
     if chunks_total > 0 and chunks_reviewed == 0:
         # Nothing was actually reviewed - this must read "skipped", never
@@ -349,12 +461,13 @@ def main():
         if secret_skipped == chunks_total:
             reason = f"all {chunks_total} chunk(s) contained possible secrets - not sent to LLM"
         else:
-            reason = f"LLM unavailable or returned invalid response for all {chunks_total} chunk(s)"
+            reason = f"none of {chunks_total} chunk(s) reviewed: {outcome['reason']}"
         result = {"skipped": True, "reason": reason}
     elif chunks_reviewed < chunks_total:
         result["partial"] = True
         result["chunks_reviewed"] = chunks_reviewed
         result["chunks_total"] = chunks_total
+        result["reason"] = outcome["reason"]
 
     with open("findings/ai_review.json", "w") as f:
         json.dump(result, f)

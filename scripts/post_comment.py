@@ -17,6 +17,44 @@ _FINDING_FILES = {
 }
 
 
+# GitHub refuses comments over 65,536 characters.
+MAX_ADVISORY = 20
+MAX_BLOCKING_CHARS = 12000
+
+
+def _is_blocking_ai(f: dict) -> bool:
+    return f.get("severity") == "high" and f.get("category") == "security"
+
+
+def _ai_line(f: dict) -> str:
+    message = " ".join(str(f.get("message", "")).split())
+    if len(message) > 600:
+        message = message[:600] + "…"
+    return f"- **{f.get('severity','?')}/{f.get('category','?')}** `{f.get('file','?')}:{f.get('line','?')}` {message}"
+
+
+def _findings_section(title: str, blocking: list, advisory: list) -> str:
+    """What blocks the merge is listed in the open and before everything else;
+    the rest is folded away and may be shortened. Never shortens silently."""
+    out = ""
+    if blocking:
+        shown, size = [], 0
+        for line in blocking:
+            size += len(line) + 1
+            if shown and size > MAX_BLOCKING_CHARS:
+                break
+            shown.append(line)
+        if len(shown) < len(blocking):
+            shown.append(f"- …and **{len(blocking) - len(shown)} more blocking**, which didn't fit here")
+        out += f"\n**{title}: blocking ({len(blocking)})**\n\n" + "\n".join(shown) + "\n"
+    if advisory:
+        shown = advisory[:MAX_ADVISORY]
+        if len(advisory) > MAX_ADVISORY:
+            shown = shown + [f"- …and {len(advisory) - MAX_ADVISORY} more advisory"]
+        out += f"\n<details><summary>{title}: advisory ({len(advisory)})</summary>\n\n" + "\n".join(shown) + "\n\n</details>\n"
+    return out
+
+
 def load_findings(findings_dir: str) -> dict:
     result = {}
     for key, fname in _FINDING_FILES.items():
@@ -63,9 +101,15 @@ def determine_status(findings: dict):
 
     ai_review = findings.get("ai_review") or {}
     for f in ai_review.get("findings", []):
-        if f.get("severity") == "high" and f.get("category") == "security":
+        if _is_blocking_ai(f):
             return "failure", f"AI review: high-confidence security finding in {f.get('file','?')}:{f.get('line','?')}"
 
+    # A green check must not claim more than was looked at.
+    if ai_review.get("skipped"):
+        return "success", "Passed, but without an AI review"
+    if ai_review.get("partial"):
+        return "success", (f"Passed, but the AI reviewed only {ai_review.get('chunks_reviewed', '?')} of "
+                           f"{ai_review.get('chunks_total', '?')} parts")
     return "success", "All checks passed"
 
 
@@ -140,51 +184,51 @@ def _ai_review_row(a):
     if a.get("skipped"):
         return f"| AI Review | ⚠️ skipped ({a.get('reason','?')}) | advisory |"
     findings = a.get("findings", [])
-    blocking = [f for f in findings if f.get("severity") == "high" and f.get("category") == "security"]
+    blocking = [f for f in findings if _is_blocking_ai(f)]
     advisory_count = len(findings) - len(blocking)
     partial_suffix = ""
     if a.get("partial"):
-        partial_suffix = f" (partial: {a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed)"
+        why = f", {a['reason']}" if a.get("reason") else ""
+        partial_suffix = f" (partial: {a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed{why})"
     if blocking:
         return f"| AI Review | 🔴 {len(blocking)} blocking, {advisory_count} advisory{partial_suffix} | blocking |"
     if findings:
         return f"| AI Review | ⚠️ {len(findings)} advisory{partial_suffix} | advisory |"
     if a.get("partial"):
-        return f"| AI Review | ⚠️ partial ({a.get('chunks_reviewed','?')}/{a.get('chunks_total','?')} chunks reviewed), 0 findings | advisory |"
+        return f"| AI Review | ⚠️ 0 findings{partial_suffix} | advisory |"
     return "| AI Review | ✅ clean | — |"
 
 
 def _ai_review_details(a):
     if not a or a.get("skipped") or not a.get("findings"):
         return ""
-    lines = [
-        f"- **{f.get('severity','?')}/{f.get('category','?')}** `{f.get('file','?')}:{f.get('line','?')}` {f.get('message','')}"
-        for f in a["findings"][:20]
-    ]
-    body = "\n".join(lines)
-    return f"\n<details><summary>AI review findings ({len(a['findings'])})</summary>\n\n{body}\n\n</details>\n"
+    order = {"high": 0, "medium": 1, "low": 2}
+    advisory = sorted((f for f in a["findings"] if not _is_blocking_ai(f)), key=lambda f: order.get(f.get("severity"), 3))
+    return _findings_section("AI review findings", [_ai_line(f) for f in a["findings"] if _is_blocking_ai(f)],
+                             [_ai_line(f) for f in advisory])
 
 
 def _semgrep_details(s):
     if not s or not s.get("results"):
         return ""
-    lines = [f"- `{r.get('path','?')}:{r.get('start',{}).get('line','?')}` [{r.get('check_id','?')}] {(r.get('extra') or {}).get('severity','?')}" for r in s["results"][:20]]
-    body = "\n".join(lines)
-    return f"\n<details><summary>Semgrep findings ({len(s['results'])})</summary>\n\n{body}\n\n</details>\n"
+    blocking, advisory = [], []
+    for r in s["results"]:
+        severity = (r.get("extra") or {}).get("severity", "?")
+        line = f"- `{r.get('path','?')}:{r.get('start',{}).get('line','?')}` [{r.get('check_id','?')}] {severity}"
+        (blocking if severity == "ERROR" else advisory).append(line)
+    return _findings_section("Semgrep findings", blocking, advisory)
 
 
 def _trivy_details(t):
     if not t:
         return ""
-    vulns = []
+    blocking, advisory = [], []
     for res in t.get("Results", []):
         for v in res.get("Vulnerabilities") or []:
             if v.get("Severity") in ("CRITICAL", "HIGH"):
-                vulns.append(f"- **{v.get('Severity')}** {v.get('VulnerabilityID','?')} in `{v.get('PkgName','?')}` {v.get('InstalledVersion','?')}")
-    if not vulns:
-        return ""
-    body = "\n".join(vulns[:20])
-    return f"\n<details><summary>Trivy HIGH/CRITICAL vulnerabilities ({len(vulns)})</summary>\n\n{body}\n\n</details>\n"
+                line = f"- **{v.get('Severity')}** {v.get('VulnerabilityID','?')} in `{v.get('PkgName','?')}` {v.get('InstalledVersion','?')}"
+                (blocking if v.get("Severity") == "CRITICAL" else advisory).append(line)
+    return _findings_section("Trivy vulnerabilities", blocking, advisory)
 
 
 def _linters_details(l):
@@ -239,6 +283,9 @@ def main():
     findings = load_findings("findings")
     state, desc = determine_status(findings)
     comment = build_comment(findings)
+    # The workspace is deleted after the build; the log keeps the full list.
+    for f in (findings.get("ai_review") or {}).get("findings") or []:
+        print(_ai_line(f))
 
     try:
         post_pr_comment(repo, int(pr_number_str), comment, token)

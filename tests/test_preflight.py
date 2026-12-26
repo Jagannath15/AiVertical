@@ -56,7 +56,8 @@ def test_good_settings_have_no_failures():
 
 @pytest.mark.parametrize("key,value", [
     ("JENKINS_ADMIN_PASSWORD", ""), ("GH_REPO", "YOUR_ORG/YOUR_REPO"), ("REPOS", "acme/app,bad"),
-    ("CHATBOT_CLONE_TOKEN", ""), ("GITHUB_OAUTH_CLIENT_SECRET", ""), ("CHATBOT_SESSION_SECRET", "short"),
+    ("CHATBOT_CLONE_TOKEN", ""), ("GITHUB_OAUTH_CLIENT_SECRET", ""), ("GITHUB_OAUTH_CLIENT_ID", ""),
+    ("CHATBOT_SESSION_SECRET", "short"),
     ("CHATBOT_REINDEX_SECRET", ""), ("CHATBOT_PUBLIC_URL", "localhost:3000"),
 ])
 def test_each_bad_setting_fails(key, value):
@@ -65,10 +66,34 @@ def test_each_bad_setting_fails(key, value):
     assert FAIL in statuses(r)
 
 
+def test_repos_and_clone_token_may_be_left_blank_for_the_admin_page():
+    r = Report()
+    check_settings(dict(GOOD, REPOS="", CHATBOT_CLONE_TOKEN=""), r, JCASC)
+    assert FAIL not in statuses(r)
+    assert statuses(r, "chosen on the admin page") == [OK]
+
+
+def test_oauth_app_may_be_left_blank_for_the_admin_page():
+    r = Report()
+    check_settings(dict(GOOD, GITHUB_OAUTH_CLIENT_ID="", GITHUB_OAUTH_CLIENT_SECRET=""), r, JCASC)
+    assert FAIL not in statuses(r)
+    assert statuses(r, "admin page's GitHub App") == [OK]
+
+
 def test_jcasc_repo_mismatch_fails():
     r = Report()
     check_settings(GOOD, r, "url('https://github.com/other/repo.git')")
     assert statuses(r, "different repo") == [FAIL]
+
+
+@pytest.mark.parametrize("jcasc,expected", [
+    ("remote('https://github.com/acme/app.git')", []),          # multibranch git source, match
+    ("remote('https://github.com/other/repo.git')", [FAIL]),    # multibranch git source, mismatch
+])
+def test_jcasc_multibranch_remote_line_is_checked(jcasc, expected):
+    r = Report()
+    check_settings(GOOD, r, jcasc)
+    assert statuses(r, "different repo") == expected
 
 
 def test_public_url_port_mismatch_warns():

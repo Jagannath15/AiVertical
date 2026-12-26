@@ -11,9 +11,10 @@ import html
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 
-from scripts.ai_review import is_cloud_endpoint
+from scripts.ai_review import LLM_USER_AGENT, is_cloud_endpoint
 
 TIMEOUT_SECONDS = 60
 STREAM_TOTAL_SECONDS = 180
@@ -99,7 +100,8 @@ def call_chat_llm(messages: list, base_url: str, model: str, api_key: str, timeo
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "temperature": 0.2}).encode(),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     try:
@@ -133,6 +135,19 @@ def _gate(llm_config: dict):
 _LLM_FAILED = "The LLM did not respond. The files below are the closest matches to your question."
 
 
+def _failure_text(error: Exception) -> str:
+    code = error.code if isinstance(error, urllib.error.HTTPError) else None
+    if code == 429:
+        reason = "The AI's rate limit is used up. Try again in a minute."
+    elif code == 413:
+        reason = "This question needs more context than the AI plan allows at once."
+    elif code in (401, 403, 404):
+        reason = "The AI provider refused the request. An admin can check the AI model on the admin page."
+    else:
+        return _LLM_FAILED
+    return reason + " The files below are the closest matches to your question."
+
+
 def answer_question(question: str, chunks: list, graph_text, mode: str, llm_config: dict,
                     llm=call_chat_llm) -> dict:
     """llm_config keys: base_url, model, api_key, allow_cloud. Returns
@@ -160,7 +175,7 @@ def stream_chat_llm(messages: list, base_url: str, model: str, api_key: str,
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "temperature": 0.2, "stream": True}).encode(),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-                 "Accept": "text/event-stream"},
+                 "Accept": "text/event-stream", "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     deadline = time.monotonic() + total_seconds
@@ -203,11 +218,11 @@ def stream_answer(question: str, chunks: list, graph_text, mode: str, llm_config
         for piece in streamer(messages, llm_config["base_url"], llm_config["model"], llm_config.get("api_key", "")):
             sent_any = True
             yield {"type": "delta", "text": piece}
-    except Exception:
+    except Exception as e:
         if sent_any:
             yield {"type": "done", "ok": False, "truncated": True}
         else:
-            yield {"type": "delta", "text": _LLM_FAILED}
+            yield {"type": "delta", "text": _failure_text(e)}
             yield {"type": "done", "ok": False, "truncated": False}
         return
     if not sent_any:

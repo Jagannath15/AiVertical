@@ -270,3 +270,56 @@ def test_build_comment_shows_partial_ai_review_not_clean():
     comment = build_comment(findings)
     assert "partial" in comment.lower()
     assert "1/3" in comment or "1 of 3" in comment
+
+
+def _ai(n, severity="low", category="style", message="m"):
+    return [{"severity": severity, "category": category, "file": f"{severity}{i}.py", "line": i, "message": message}
+            for i in range(n)]
+
+
+def test_blocking_ai_findings_are_shown_first_and_never_dropped():
+    findings = _ai(40) + _ai(25, "high", "security") + _ai(1, "high", "bug")
+    comment = build_comment({"ai_review": {"findings": findings}})
+    folded = comment.index("<details>")
+    for i in range(25):
+        assert 0 < comment.index(f"`high{i}.py:{i}`") < folded
+    assert "blocking (25)" in comment and "advisory (41)" in comment
+    assert "and 21 more advisory" in comment
+    assert comment.index("high/bug") < comment.index("low/style")  # most serious advice first
+
+
+def test_blocking_scanner_findings_survive_a_long_list():
+    results = [{"path": f"w{i}.py", "check_id": "w", "extra": {"severity": "WARNING"}} for i in range(30)]
+    results.append({"path": "bad.py", "check_id": "e", "extra": {"severity": "ERROR"}})
+    vulns = [{"Severity": "HIGH", "VulnerabilityID": f"H{i}"} for i in range(30)]
+    vulns.append({"Severity": "CRITICAL", "VulnerabilityID": "CVE-BAD"})
+    comment = build_comment({"semgrep": {"results": results}, "trivy": {"Results": [{"Vulnerabilities": vulns}]}})
+    assert "`bad.py:?`" in comment and "CVE-BAD" in comment
+
+
+def test_comment_stays_under_githubs_limit_and_says_what_is_missing():
+    long = "x " * 2000
+    results = [{"path": "p" * 200, "check_id": "c" * 200, "extra": {"severity": "ERROR"}} for _ in range(500)]
+    vulns = [{"Severity": "CRITICAL", "VulnerabilityID": "V" * 100, "PkgName": "n" * 200} for _ in range(500)]
+    comment = build_comment({"ai_review": {"findings": _ai(500, "high", "security", long) + _ai(100, message=long)},
+                             "semgrep": {"results": results}, "trivy": {"Results": [{"Vulnerabilities": vulns}]}})
+    assert len(comment) < 65536
+    assert comment.count("more blocking**, which didn't fit") == 3
+
+
+def test_all_ai_findings_go_to_the_build_log(monkeypatch, tmp_path, capsys):
+    (tmp_path / "findings").mkdir()
+    _write(str(tmp_path / "findings"), "ai_review.json", {"findings": _ai(50)})
+    monkeypatch.chdir(tmp_path)
+    for k, v in {"GITHUB_TOKEN": "t", "GH_REPO": "o/r", "GIT_COMMIT": "abc", "PR_NUMBER": "1"}.items():
+        monkeypatch.setenv(k, v)
+    with patch("scripts.post_comment.post_pr_comment"), patch("scripts.post_comment.set_commit_status"):
+        main()
+    assert "`low49.py:49`" in capsys.readouterr().out
+
+
+def test_status_says_when_the_ai_saw_little_or_nothing():
+    assert determine_status({"ai_review": {"findings": []}}) == ("success", "All checks passed")
+    assert determine_status({"ai_review": {"findings": [], "partial": True, "chunks_reviewed": 1, "chunks_total": 37}}) \
+        == ("success", "Passed, but the AI reviewed only 1 of 37 parts")
+    assert determine_status({"ai_review": {"skipped": True, "reason": "x"}}) == ("success", "Passed, but without an AI review")

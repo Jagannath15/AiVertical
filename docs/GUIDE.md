@@ -77,6 +77,7 @@ Every pull request goes through these stages, in order:
 | Container | Port | Purpose |
 |---|---|---|
 | `jenkins` | 8080 (UI), 50000 | Runs the PR pipeline |
+| `sandbox` | none | Runs each PR's tests and linters, with no network and no secrets |
 | `qdrant` | 6333, bound to 127.0.0.1 only | Search index of your code |
 | `chatbot` | 3000 (UI); 8001 internal only | Login, questions, indexing |
 
@@ -119,6 +120,20 @@ Same page, then **Fine-grained tokens** → Generate new token.
 
 ### Step 3: GitHub OAuth App (chatbot login)
 
+> **Easier: skip steps 2 and 3 and use the admin page.** Leave `REPOS`,
+> `CHATBOT_CLONE_TOKEN` and the two `GITHUB_OAUTH_*` values blank. After Step 6, open `http://localhost:3000/admin`,
+> get the setup code with
+> `docker compose logs chatbot | grep "Admin setup code"`, and click
+> **Create on GitHub**. That creates a GitHub App with least-privilege
+> permissions, and sign-in uses it. Nobody copies a client secret.
+> Then click **Add or remove repositories on GitHub**, install the App on
+> the repos you want, and switch on **PR review**, **Chatbot** or both for each.
+> **Save changes** creates the Jenkins credentials and one job per reviewed repo,
+> and indexes the chatbot's repos. Repos need no Jenkinsfile, and Step 7 below
+> isn't needed for them.
+> Who can open the admin page afterwards: whoever created the App, and anyone
+> with admin rights on a repository it is installed on.
+
 GitHub → Settings → Developer settings → **OAuth Apps** → New OAuth App.
 
 - Homepage URL: `http://localhost:3000`
@@ -137,16 +152,17 @@ It asks for:
 | Question | Answer |
 |---|---|
 | GH_REPO | `Jagannath15/AiVertical` (suggested automatically) |
-| REPOS | the repos from step 2, e.g. `Jagannath15/AiVertical` |
+| REPOS | the repos from step 2, or blank to use the admin page |
 | GITHUB_TOKEN | the step 1 token (optional; only used by preflight) |
-| CHATBOT_CLONE_TOKEN | the step 2 token |
+| CHATBOT_CLONE_TOKEN | the step 2 token (blank if REPOS is blank) |
 | GITHUB_OAUTH_CLIENT_ID / SECRET | from step 3 |
 | CHATBOT_PUBLIC_URL | `http://localhost:3000` |
 | LLM settings | see the table below |
 
 It also **generates** the Jenkins admin password and the two chatbot secrets.
 
-**Choosing the LLM:**
+**Choosing the LLM** (or skip this and set it later on the admin page, under
+**AI model**; what you save there replaces these values):
 
 | Option | LLM_BASE_URL | LLM_MODEL | LLM_API_KEY | LLM_ALLOW_CLOUD |
 |---|---|---|---|---|
@@ -203,7 +219,8 @@ Do these in order. Each one says what you should see.
 
 ### Test 1: Jenkins is alive
 
-- The dashboard shows the job **`ai-vertical-pr-review`**.
+- The dashboard shows **`ai-vertical-pr-review`**, a multibranch job with one
+  sub-job per branch.
 - Within 1–2 minutes it builds `master`. That build ends as "Not built", which is
   normal for a push to main, and runs the **Trigger Chatbot Reindex** stage.
 
@@ -302,14 +319,16 @@ From then on a failing PR can't be merged.
   checked-out repo, so today it scans AiVertical itself. Scanning other repos
   needs either a copy of these files in them or a change so Jenkins uses this
   repo's scripts for any repo. The chatbot is not limited this way: it can index
-  any repo in `REPOS`.
+  any repo in `REPOS` or switched on at `/admin`.
+- **PR tests run without a network** in the `sandbox` container, with only the packages in the Jenkins image. Tests that need
+  the internet, a database or git history fail there.
 - **Linting depends on the repo's root files.** The linter picks the language from
   `pyproject.toml`, `requirements.txt`, `package.json`, `go.mod` or `pom.xml`.
   This repo has none of them, so its Linters row says "none" and passes.
 - **Builds are not instant.** Jenkins checks GitHub every minute instead of using
   a webhook, so builds start up to a minute late. A webhook needs a public URL.
 - **There is no per-user limit on chatbot questions.** With public repos in
-  `REPOS`, anyone with a GitHub account who can reach the URL can use your LLM
+  `REPOS` or switched on at `/admin`, anyone with a GitHub account who can reach the URL can use your LLM
   budget.
 - **Moving to another server** means updating `CHATBOT_PUBLIC_URL` and the OAuth
   App's callback URL (`MANUAL_STEPS.md` section 6).

@@ -1,9 +1,39 @@
 // Phases 2+3 — scanners, AI review, PR comment, status check.
 // Phase 4 — on a push to main/master, ask the chatbot to reindex this repo.
 // Secret found => abort immediately, before the AI Review stage can ever run.
+//
+// One pipeline for every repo: the Jenkins image bakes this file and scripts/
+// into /opt/aivertical, and jobs the admin page creates run that copy against
+// the repo they check out (the repo needs no Jenkinsfile). The scanners always
+// come from the image, never from the PR's checkout, so a PR can't edit the
+// scripts that judge it.
+
+// Runs body with GITHUB_TOKEN set: a short-lived GitHub App installation token
+// in jobs the admin page created (credential github-app-<owner>), else
+// the `github-token` PAT that repos configured in jenkins.yaml use.
+def withGitHubToken(Closure body) {
+    if (env.GH_APP_CREDENTIALS) {
+        withCredentials([usernamePassword(credentialsId: env.GH_APP_CREDENTIALS,
+                                          usernameVariable: 'GH_APP_USER', passwordVariable: 'GITHUB_TOKEN')]) {
+            body()
+        }
+    } else {
+        withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+            body()
+        }
+    }
+}
 
 pipeline {
     agent any
+
+    environment {
+        AIV = '/opt/aivertical'
+        // `python3 -m scripts.x` imports the image's scripts, and safe-path
+        // mode stops Python from preferring a scripts/ folder in the checkout.
+        PYTHONPATH = '/opt/aivertical'
+        PYTHONSAFEPATH = '1'
+    }
 
     options {
         timeout(time: 30, unit: 'MINUTES')
@@ -20,13 +50,19 @@ pipeline {
                     env.GIT_BRANCH = scmVars.GIT_BRANCH
                     def remote = sh(script: 'git remote get-url origin', returnStdout: true).trim()
                     env.GH_REPO = remote.replaceAll('.*github\\.com[:/]', '').replaceAll('\\.git$', '')
+                    // Only jobs the admin page created (named <owner>_<repo>, see
+                    // scripts/jenkins_sync.py) use the App: it may be installed on
+                    // some of an owner's repos and not on this one.
+                    if (env.JOB_NAME.split('/')[0] == env.GH_REPO.toLowerCase().replace('/', '_')) {
+                        env.GH_APP_CREDENTIALS = 'github-app-' + env.GH_REPO.split('/')[0].toLowerCase()
+                    }
                 }
             }
         }
 
         stage('Detect PR') {
             steps {
-                withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+                withGitHubToken {
                     script {
                         def branch = (env.GIT_BRANCH ?: env.BRANCH_NAME ?: 'HEAD').replaceFirst('^origin/', '')
                         if (branch in ['main', 'master']) {
@@ -44,7 +80,7 @@ pipeline {
                         }
                         if (!pr || pr == 'none') {
                             currentBuild.result = 'NOT_BUILT'
-                            echo "No open PR for branch ${branch}. Skipping scanner stages."
+                            echo "No open PR for branch ${branch}. Skipping scanner stages. Opening one starts a new build within about a minute."
                             return
                         }
                         env.PR_NUMBER = pr
@@ -73,9 +109,9 @@ pipeline {
             when { expression { env.PR_NUMBER != null } }
             steps {
                 script {
-                    def rc = sh(script: 'bash scripts/scan_secrets.sh', returnStatus: true)
+                    def rc = sh(script: 'bash "$AIV/scripts/scan_secrets.sh"', returnStatus: true)
                     if (rc != 0) {
-                        withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+                        withGitHubToken {
                             sh 'python3 -m scripts.post_comment'
                         }
                         error('Secret scan blocked the pipeline (secret found, or scan could not be verified) — aborted before any LLM call')
@@ -86,25 +122,30 @@ pipeline {
 
         stage('Scan Code') {
             when { expression { env.PR_NUMBER != null } }
-            steps { sh 'bash scripts/scan_code.sh' }
+            steps { sh 'bash "$AIV/scripts/scan_code.sh"' }
         }
 
         stage('Scan Deps') {
             when { expression { env.PR_NUMBER != null } }
-            steps { sh 'bash scripts/scan_deps.sh' }
+            steps { sh 'bash "$AIV/scripts/scan_deps.sh"' }
         }
 
         stage('Run Linters') {
             when { expression { env.PR_NUMBER != null } }
-            steps { sh 'bash scripts/run_linters.sh' }
+            // Linters load the repo's own config and plugins, so this is the PR's
+            // code too. It runs in the sandbox container, never in Jenkins.
+            steps { sh 'python3 -m scripts.sandbox_client linters' }
         }
 
         stage('Run Tests') {
             when { expression { env.PR_NUMBER != null } }
             steps {
                 script {
-                    def rc = sh(script: 'python3 -m pytest tests/ -v --tb=short > findings/test_output.txt 2>&1', returnStatus: true)
-                    sh "python3 -m scripts.write_findings_json findings/tests.json pytest ${rc == 0 ? '1' : '0'} findings/test_output.txt"
+                    if (!fileExists('tests')) {
+                        echo 'No tests/ folder in this repo, skipping tests.'
+                        return
+                    }
+                    sh 'python3 -m scripts.sandbox_client tests'
                 }
             }
         }
@@ -165,7 +206,7 @@ pipeline {
         stage('Post Results') {
             when { expression { env.PR_NUMBER != null } }
             steps {
-                withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+                withGitHubToken {
                     sh 'python3 -m scripts.post_comment'
                 }
             }
@@ -179,15 +220,13 @@ pipeline {
         unsuccessful {
             script {
                 if (env.PR_NUMBER != null && env.GIT_COMMIT) {
-                    withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+                    withGitHubToken {
                         sh "python3 -m scripts.github_api set-status '${env.GH_REPO}' '${env.GIT_COMMIT}' error 'Pipeline failed unexpectedly' jenkins/pr-check || true"
                     }
                 }
             }
         }
         cleanup {
-            // Declarative's cleanup block always runs last, after `unsuccessful`,
-            // so scripts/ is still present in the workspace when that stage needs it.
             deleteDir()
         }
     }

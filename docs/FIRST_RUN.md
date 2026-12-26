@@ -36,7 +36,7 @@ step; this page is the checklist. Do the steps in order.
 - Ports **8080**, **50000**, **6333** and **3000** free on the host (3000 is
   `CHATBOT_PORT`, change it in `.env` if needed).
 - **Your repo.** The Jenkins job is set to `https://github.com/Jagannath15/AiVertical.git`
-  in `jenkins/casc/jenkins.yaml`. To scan a different repo, change that `url(...)`
+  in `jenkins/casc/jenkins.yaml`. To scan a different repo, change that `remote(...)`
   line now; step 5 checks that it matches `GH_REPO`.
 
 ## 1. Jenkins' GitHub token (classic PAT, `repo` scope)
@@ -48,6 +48,9 @@ Copy it; you'll paste it in step 4 (optional, for the check) and step 7 (require
 Details: MANUAL_STEPS §1.
 
 ## 2. Chatbot's read-only GitHub token (fine-grained PAT)
+
+**Not needed if you'll choose the chatbot's repos on the admin page** (see
+[`GUIDE.md`](GUIDE.md), Step 3): leave `REPOS` and `CHATBOT_CLONE_TOKEN` blank.
 
 GitHub → Settings → Developer settings → Personal access tokens →
 **Fine-grained tokens** → Generate new token.
@@ -89,7 +92,9 @@ are typed without echo), suggests `GH_REPO` from your git remote, and **generate
 Safe to re-run: it never overwrites a value you've already set, it only fills
 blanks. Press Enter to keep the value shown in `[brackets]`.
 
-**LLM choices** (both the AI review and chatbot answers):
+**LLM choices** (both the AI review and chatbot answers). You can skip these and
+set the model on the admin page later, under **AI model**. Once saved there, the
+`LLM_*` values in `.env` are no longer used:
 
 | You want | `LLM_BASE_URL` | `LLM_ALLOW_CLOUD` | `LLM_API_KEY` |
 |---|---|---|---|
@@ -145,7 +150,7 @@ Add Credentials** and add:
 | `github-checkout` | Username with password | your GitHub username / the step 1 token | cloning the repo (**required**) |
 | `github-token` | Secret text | the **same** step 1 token | PR comment and status check (**required**) |
 | `chatbot-reindex-secret` | Secret text | `CHATBOT_REINDEX_SECRET` from `.env` | reindex after each merge to main |
-| `llm-api-key` | Secret text | your `LLM_API_KEY` (`ollama` for a local Ollama) | the AI review stage, cloud or local |
+| `llm-api-key` | Secret text | your `LLM_API_KEY` (`ollama` for a local Ollama) | the AI review stage, cloud or local. Not needed if you set the model on the admin page |
 
 The same token goes in twice on purpose: the git checkout and the Jenkinsfile
 need different credential types (MANUAL_STEPS §2). The last two are optional:
@@ -158,10 +163,12 @@ grep '^CHATBOT_REINDEX_SECRET=' .env | cut -d= -f2-
 
 ## 8. Check Jenkins and the chatbot
 
-**Jenkins:** the dashboard lists the job **`ai-vertical-pr-review`**. It polls the
-repo every minute, so no webhook or public URL is needed. Within a minute or two
-of adding the credentials it builds the branches; open a build → Console Output.
-A build on `main` ends with the `Trigger Chatbot Reindex` stage.
+**Jenkins:** the dashboard lists **`ai-vertical-pr-review`**, a multibranch job:
+click it to see one sub-job per branch. It re-scans the repo every minute, so no
+webhook or public URL is needed, and builds each branch once per new commit.
+Within a minute or two of adding the credentials it builds the branches; open a
+branch → a build → Console Output. A build on `main` ends with the
+`Trigger Chatbot Reindex` stage.
 
 **Chatbot:** it indexes every repo in `REPOS` on startup (retrying while Qdrant
 comes up). Watch for it:

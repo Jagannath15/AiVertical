@@ -31,18 +31,26 @@ from scripts.chatbot_auth import authorize_url, is_valid_username
 
 log = logging.getLogger("chatbot")
 
+# Served at /static/<name>. "no-cache" = ask every time, so a page never runs
+# with an older version of its script after an update.
+STATIC_FILES = {"theme.css": "text/css", "city.js": "text/javascript"}
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot", "static")
 SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
 SEARCH_LIMIT = 8
+# Where /login may send people back to afterwards. A fixed list, so the
+# parameter can't be used to redirect to another site.
+LOGIN_NEXT_PATHS = ("/", "/admin")
 
 
 @dataclass
 class Settings:
     repos: list
-    oauth_client_id: str
-    oauth_client_secret: str
     public_url: str
     session_secret: str
+    # The OAuth App from .env. Optional: once the admin page has created the
+    # GitHub App, sign-in uses that App instead.
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
     reindex_secret: str = ""
     llm_config: dict = field(default_factory=dict)
 
@@ -63,15 +71,22 @@ class Services:
     embed_question: Callable[[str], list]          # text -> vector
     search: Callable[[str, list, int], list]       # repo_id, vector, limit -> chunks
     graph_query: Callable[[str, str, str], Optional[str]]  # repo_id, kind, ident
-    reindex: Callable[[str], dict]                 # repo_id -> stats
+    reindex: Callable[[str], object]               # repo_id -> queued or done
     llm: Optional[Callable] = None
     llm_stream: Optional[Callable] = None
+    # Repos open to questions right now; None = Settings.repos, fixed.
+    configured_repos: Optional[Callable[[], set]] = None
+    repo_files: Optional[Callable[[str], dict]] = None  # repo_id -> chatbot_clone.list_files()
 
 
 class AskRequest(BaseModel):
     repo_id: str
     question: str
     mode: str = "explain"
+
+
+def _configured(settings: Settings, services: Services) -> set:
+    return set(services.configured_repos() if services.configured_repos else settings.normalized_repos)
 
 
 def _current_user(request: Request) -> str:
@@ -81,7 +96,10 @@ def _current_user(request: Request) -> str:
     return user
 
 
-def create_public_app(settings: Settings, services: Services) -> FastAPI:
+def create_public_app(settings: Settings, services: Services, admin=None) -> FastAPI:
+    """`admin` (scripts.chatbot_admin.AdminBackend) adds the admin page and
+    lets sign-in use the GitHub App. Without it, sign-in uses the .env
+    OAuth App only."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
         SessionMiddleware,
@@ -91,12 +109,14 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         same_site="lax",
         https_only=settings.public_url.startswith("https://"),
     )
-    configured = set(settings.normalized_repos)
+
+    # Asked per question, so a change on the admin page applies at once.
+    llm_config = admin.llm_config if admin is not None else (lambda: settings.llm_config)
 
     def user_repos(user: str) -> set:
-        # Intersection, recomputed per request: a repo dropped from REPOS
+        # Intersection, recomputed per request: a repo switched off
         # stops being askable immediately, whatever the cache says.
-        return set(services.allowed_repos(user)) & configured
+        return set(services.allowed_repos(user)) & _configured(settings, services)
 
     @app.get("/healthz")
     def healthz():
@@ -108,26 +128,46 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
     def index():
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
+    @app.get("/static/{name}")
+    def static_file(name: str):
+        if name not in STATIC_FILES:
+            raise HTTPException(status_code=404)
+        return FileResponse(os.path.join(STATIC_DIR, name), media_type=STATIC_FILES[name],
+                            headers={"Cache-Control": "no-cache"})
+
     @app.get("/login")
-    def login(request: Request):
+    def login(request: Request, next: str = "/"):
+        if admin is not None:
+            client = admin.login_client()
+            client_id = client[0] if client else ""
+        else:
+            client_id = settings.oauth_client_id
+        if not client_id:
+            raise HTTPException(status_code=503,
+                                detail="Sign-in isn't set up yet: an admin needs to create the GitHub App at /admin")
         state = secrets.token_urlsafe(32)
         request.session["oauth_state"] = state
-        return RedirectResponse(authorize_url(settings.oauth_client_id, settings.redirect_uri, state), status_code=302)
+        request.session["login_next"] = next if next in LOGIN_NEXT_PATHS else "/"
+        return RedirectResponse(authorize_url(client_id, settings.redirect_uri, state), status_code=302)
 
     @app.get("/oauth/callback")
     def oauth_callback(request: Request, code: str = "", state: str = ""):
         expected = request.session.pop("oauth_state", None)
         if not expected or not state or not hmac.compare_digest(expected, state) or not code:
             raise HTTPException(status_code=400, detail="invalid OAuth state")
-        username = services.exchange_code(code)
+        username = admin.exchange_code(code) if admin is not None else services.exchange_code(code)
         if not username:
             raise HTTPException(status_code=401, detail="GitHub login failed")
+        next_path = request.session.get("login_next", "/")
+        setup_unlocked = bool(request.session.get("setup_ok"))
         request.session.clear()
         request.session["user"] = username
         # A fresh login always re-checks access instead of trusting an
         # older cache entry.
         services.invalidate_permissions(username)
-        return RedirectResponse("/", status_code=302)
+        if admin is not None:
+            admin.on_login(username, setup_unlocked)
+        return RedirectResponse(next_path if next_path in LOGIN_NEXT_PATHS else "/", status_code=302)
 
     @app.post("/logout")
     def logout(request: Request):
@@ -138,6 +178,13 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
     def me(request: Request):
         user = _current_user(request)
         return {"user": user, "repos": sorted(user_repos(user))}
+
+    @app.get("/api/files")
+    def files(repo_id: str, request: Request):
+        repo_id = repo_id.strip().lower()
+        if repo_id not in user_repos(_current_user(request)):
+            raise HTTPException(status_code=403, detail="no access to this repository")
+        return services.repo_files(repo_id) if services.repo_files else {"files": [], "total": 0}
 
     def prepare(body: AskRequest, request: Request) -> dict:
         """Login, input and per-repo access checks, then retrieval - shared
@@ -175,7 +222,7 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         p = prepare(body, request)
         kwargs = {"llm": services.llm} if services.llm else {}
         result = answer_question(p["question"], p["chunks"], p["graph_text"], p["mode"],
-                                 settings.llm_config, **kwargs)
+                                 llm_config(), **kwargs)
         result["repo_id"] = p["repo_id"]
         result["used_graph"] = p["graph_text"] is not None
         return result
@@ -187,7 +234,7 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
 
         def ndjson():
             for event in stream_answer(p["question"], p["chunks"], p["graph_text"], p["mode"],
-                                       settings.llm_config, **kwargs):
+                                       llm_config(), **kwargs):
                 if event["type"] == "meta":
                     event.update(repo_id=p["repo_id"], used_graph=p["graph_text"] is not None)
                 yield json.dumps(event) + "\n"
@@ -195,16 +242,20 @@ def create_public_app(settings: Settings, services: Services) -> FastAPI:
         return StreamingResponse(ndjson(), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
+    if admin is not None:
+        from scripts.chatbot_admin import register_admin_routes
+        register_admin_routes(app, settings, admin, STATIC_DIR)
+
     return app
 
 
 def create_internal_app(settings: Settings, services: Services) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    configured = set(settings.normalized_repos)
 
     def run_reindex(repo_id: str) -> None:
         try:
-            log.info("reindex %s finished: %s", repo_id, services.reindex(repo_id))
+            services.reindex(repo_id)
+            log.info("reindex %s requested", repo_id)
         except Exception:
             log.exception("reindex %s failed", repo_id)
 
@@ -218,8 +269,8 @@ def create_internal_app(settings: Settings, services: Services) -> FastAPI:
         if not hmac.compare_digest(x_reindex_secret.encode(), settings.reindex_secret.encode()):
             raise HTTPException(status_code=401, detail="bad reindex secret")
         repo_id = f"{owner}/{repo}".lower()
-        if repo_id not in configured:
-            raise HTTPException(status_code=404, detail="repository is not configured in REPOS")
+        if repo_id not in _configured(settings, services):
+            raise HTTPException(status_code=404, detail="the chatbot is not enabled for this repository")
         background.add_task(run_reindex, repo_id)
         return {"accepted": repo_id}
 

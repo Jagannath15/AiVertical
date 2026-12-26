@@ -4,6 +4,143 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Pull request code runs in a sandbox container, never in Jenkins
+
+**Context:** A PR's tests and linters ran inside the Jenkins container as the `jenkins` user, who can read Jenkins' credential store and the admin password. Anyone able to push a branch to a reviewed repo could have taken the GitHub App's key, which opens every repo the App is installed on. This repo's own job also ran the branch's own Jenkinsfile, which allowed the same.
+
+**Decision:**
+- **A `sandbox` container** runs tests and linters: no network, no secrets, no Jenkins files, read-only, no Docker socket, and limits on memory, CPU and processes. Jenkins sends it a copy of the repo (without `.git`) through a Unix socket.
+- **One job per container life.** After each job it exits and Docker starts it again, empty, so one PR can't affect the next one's run.
+- **It fails closed.** Without a sandbox the check fails; tests never fall back to running in Jenkins.
+- **This repo's job uses the image's pipeline too**, not the branch's Jenkinsfile.
+- **The green check says how much the AI reviewed** when it reviewed only part of a PR or none of it.
+
+**Alternatives:** A fresh container per build through the Docker socket would give Jenkins control of the whole server, which is worse than the problem. A separate Jenkins agent has network access and keeps files between builds.
+
+**Trade-offs:** Tests that need the internet, a database or git history fail, and so do tests that need packages missing from the Jenkins image (they did before too). One job runs at a time, with up to 11 seconds between jobs. A PR can still fake its own test result, as with any CI that runs the PR's tests. Changes to the Jenkinsfile apply only after the Jenkins image is rebuilt.
+
+---
+
+## 2026-12-26 — The chat page draws the repository as a 3D map
+
+**Context:** The chat page worked but looked plain, and a list of source files says little about where an answer sits in the code.
+
+**Decision:** Each file is a block, grouped by folder and sized by its length, and the files an answer used light up. It is drawn with plain WebGL 2 in `chatbot/static/city.js`: no library, no build step and nothing loaded from other servers. Both pages share `theme.css`. File names and sizes come from `/api/files`, which does the same access check as a question. Signed-out visitors see an invented repository. Only two named files are served under `/static`.
+
+**Trade-offs:** About 450 lines of graphics code to maintain. Only the 800 largest files are drawn. Without WebGL 2 the map is left out and everything else works; During a chat it stays hidden until someone opens it, because a second thing moving beside the text was distracting; it never moves by itself there. Images and other non-code files get small lots, or a few big pictures would crowd out the code.
+
+---
+
+## 2026-12-26 — Any GitHub account can sign in; strangers' App installs don't count
+
+**Context:** Once the GitHub App existed, sign-in went through it. The App was created private, and GitHub shows a 404 to everyone but the owner of a private App, so nobody else could sign in. Making it public was not safe by itself: anyone can install a public App on a repo of their own, and an admin of an installed repo is an admin of this platform.
+
+**Decision:**
+- **Only installations on the App owner's account count**, for the repository list, admin rights and tokens. They are looked up by account, so strangers' installations are never listed.
+- **The OAuth App from `.env` is used for sign-in when it is set**, because every GitHub account can use it. Otherwise the GitHub App is.
+- **New Apps under a personal account are created public.** Apps under an organization stay private, since its members can sign in anyway.
+- **The Health panel warns** when only the owner can sign in, and says how to change it.
+
+**Trade-offs:** An App now covers one account; repos of a second organization need their own installation of this platform. An App that already exists has to be made public by hand if there is no OAuth App.
+
+---
+
+## 2026-12-26 — Admin page, part 4: AI model and health; AI reviews wait for rate limits
+
+**Context:** The AI model lived in `.env`, and its key had to be typed into Jenkins as well. Nothing showed which part of the platform was broken. AI reviews of large PRs covered only a few parts (3 of 27 on one PR), with no reason given: Groq's free plan allows 8,000 tokens a minute, and the review sent everything at once and dropped every part the provider refused.
+
+**Decision:**
+- **AI model form.** Saved settings are encrypted, apply from the next question, and replace all `LLM_*` values from `.env`. The Jenkins sync sets the `llm-api-key` credential and global `LLM_*` variables, which win over the container's. Until something is saved here, Jenkins' settings are left alone.
+- **The saved key only ever goes to its own server.** A different scheme, host or port needs a new key; otherwise any admin could read the key by pointing the address at their own server. Redirects are not followed, and raw provider replies are never shown.
+- **Consent.** The checkbox for sending code to a cloud provider is the page's equivalent of `LLM_ALLOW_CLOUD=true`, and changing the address clears it.
+- **Health panel.** GitHub App, Jenkins, AI model, Qdrant and indexing, checked in parallel. The AI check lists models, so it uses no tokens.
+- **AI review.** On HTTP 429 it waits as long as the provider asks and retries, for up to 15 minutes in total (was 10). On 413 it splits the part. Test files go last. The PR comment says why anything was left out.
+- **Long new files** are now split instead of cut off after 300 lines, which had been counted as fully reviewed. A file sent in parts is also scanned for secrets as a whole, because a cut could run through a key.
+
+**Trade-offs:** Any admin (including an admin of a single repo) chooses where code from every repo is sent. An address on the internal network is allowed, since that is where a local model runs. A review waiting for a rate limit occupies one of Jenkins' two executors. A free plan can still leave a very large PR partly reviewed.
+
+---
+
+## 2026-12-26 — Pull requests opened late are reviewed too
+
+**Context:** Jenkins builds a commit once, about a minute after the push. If no PR was open by then, the pipeline stopped as NOT_BUILT, and opening the PR later triggered nothing. The PR stayed unreviewed, with no comment or status, until the next push.
+
+**Decision:** `jenkins/init.groovy.d/late-prs.groovy` runs inside Jenkins every minute, for every multibranch job. If a branch's last build ended NOT_BUILT and that same commit now has an open PR, it builds the branch again. It asks GitHub only while a branch is waiting for a PR. A build that began more than a minute after the PR was opened is never repeated, so it can't loop.
+
+**Alternatives:** GitHub's own PR discovery (`github-branch-source`) also handles this, but it builds PRs under other job names, adds a second commit status, and throttles API use in ways that fit badly with scanning every minute. Webhooks need a public URL.
+
+**Trade-offs:** A branch that never gets a PR costs one GitHub request per repository per minute, until it is deleted (the limit is 5,000 an hour). PRs from forks are still not reviewed.
+
+---
+
+## 2026-12-26 — Admin page, part 3: the chatbot reads repos through the GitHub App
+
+**Context:** The chatbot still needed its own hand-made token (`CHATBOT_CLONE_TOKEN`) and a fixed repo list (`REPOS`), read once at startup.
+
+**Decision:**
+- Each repo on the admin page has a **Chatbot** switch next to PR review. `REPOS` and `CHATBOT_CLONE_TOKEN` are optional. Repos in `REPOS` keep using the PAT, and their switch is locked on.
+- **Cloning** uses a new 1-hour token per run, limited to that one repo and `contents: read`. The App's normal token could also write PR comments on every installed repo.
+- **Access checks** for those repos go through the App too. Failures still count as no access. The per-user cache is ignored when the repo list changes, so a new repo shows up at once.
+- **One indexing queue** (`chatbot_index_jobs.py`), one job at a time, for startup, Jenkins' trigger and the admin page.
+- **New commits:** only repos with PR review on have a Jenkins job to report merges, so the chatbot also compares each App repo's newest commit with the indexed one every 5 minutes.
+- **More languages:** any repo can be picked now, so the AI review and the chatbot also read `.jsx`, `.tsx`, `.dart`, `.kt`, `.swift` and `.rs`. Indexing a Flutter app had covered only its C++ and JavaScript files.
+- **Switching off** closes access immediately, then deletes the repo's vectors, call graph and clone.
+
+**Trade-offs:** Removing a repo from the App on GitHub, without switching it off here first, blocks all questions about it but leaves its index on the server. Index status is in memory, so it is empty after a restart until indexing runs again. For a **public** repo, anyone who can sign in may ask (see the note on public repos below).
+
+---
+
+## 2026-12-12 — Admin page, part 2: pick repos, Jenkins sets itself up
+
+**Context:** With the GitHub App installed on repos, each one still needed a Jenkins job, credentials, and its own copy of the Jenkinsfile and `scripts/`. The pipeline ran `scripts/` from the checked-out repo, so only AiVertical itself could be reviewed.
+
+**Decision:**
+- **One pipeline, baked into the Jenkins image.** The root `Jenkinsfile` and `scripts/` are copied to `/opt/aivertical`. On every start, a Job DSL script in `jenkins.yaml` loads that Jenkinsfile into a managed config file (`aivertical-pr-review`). Not with JCasC's `readFile` variable: JCasC then resolves the Groovy `${...}` inside the file as its own variables and blanks them. The pipeline runs in Jenkins' Groovy sandbox, so it needs no script approval. Each admin-page job is a multibranch job using the `pipeline-multibranch-defaults` factory, so every branch runs that script and the repo needs no Jenkinsfile. (`inline-pipeline` was the alternative, but it only builds branches that contain a chosen marker file.) Scanners run with `PYTHONPATH=/opt/aivertical` and `PYTHONSAFEPATH=1`, so **a PR can no longer edit the scripts that judge it**. The repo's own tests still import the repo's code.
+- **Tokens:** a GitHub App credential per installed account (`github-app-<owner>`, from `github-branch-source`). Jenkins turns it into 1-hour installation tokens for checkout, PR comments and statuses. Only jobs the admin page created use it, recognised by their `<owner>_<repo>` name; repos configured in `jenkins.yaml` keep the `github-token` PAT. Checking whether the owner's credential exists isn't enough: the App can be installed on some of an owner's repos and not others, and GitHub then answers 403. The App's PKCS#1 key is converted to the PKCS#8 that Jenkins requires.
+- **Sync:** Save on the admin page runs one Groovy script in Jenkins' script console. It upserts the credentials (and `chatbot-reindex-secret`), creates or updates one job per repo with Job DSL, and deletes jobs it created earlier for repos now turned off. It only deletes jobs whose description carries its marker, never hand-made ones. Values go in as base64 JSON, never spliced into Groovy, and repo names are validated before they reach the Job DSL.
+- Run Tests now runs only when the repo has a `tests/` folder.
+
+**Trade-offs:** The chatbot holds Jenkins' admin password, over the internal network only, so the internet-facing chatbot is now a path to Jenkins admin. A narrower Jenkins user would need an authorization plugin (matrix-auth); leaving `JENKINS_ADMIN_PASSWORD` unset in the chatbot's environment turns the sync off. Scanner changes reach Jenkins only when its image is rebuilt, not when a PR changes them. That's the point of the change, but it surprises at first. Other languages' repos get the scanners (Gitleaks, Semgrep, Trivy, AI review); their unit tests are not run.
+
+---
+
+## 2026-12-12 — Admin page, part 1: a GitHub App created from the browser
+
+**Context:** First-run setup took three hand-made GitHub credentials (a Jenkins PAT, a read-only chatbot PAT, an OAuth App) pasted into `.env` and into Jenkins' credential screens. It's slow, easy to get wrong (the same token ended up in every slot; credentials went into the wrong Jenkins), and long-lived tokens are the riskiest thing to hand out. The goal is an admin page where someone signs in, picks repositories, and the platform configures itself. Jenkins stays.
+
+**Decision (this part):**
+- `/admin` creates **one GitHub App** with GitHub's [manifest flow](https://docs.github.com/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). GitHub hands its id, client secret and private key straight back to the chatbot, so nobody copies a secret. Permissions are exactly what the platform uses: Contents read, Pull requests write, Commit statuses write, Metadata read. There's no webhook, because GitHub rejects unreachable URLs such as localhost, and Jenkins already scans every minute.
+- **Sign-in uses the App** once it exists. The `.env` OAuth App becomes optional and is used only until then.
+- **Who is admin:** whoever created the App (a user-owned App's owner, or the person who finished setup and signed in), plus anyone with **admin** rights on a repository the App is installed on. Write access isn't enough. Answers are cached for 5 minutes.
+- **Before the App exists**, a one-time setup code printed in the chatbot's log unlocks the page, like Jenkins' initial admin password. Without it, the first stranger to reach a fresh team server could create the App and own the setup. The code changes on every restart and is useless once the App exists.
+- App settings live in SQLite on a new `chatbot_data` volume. The client secret and private key are Fernet-encrypted with a key derived (HKDF) from `CHATBOT_SESSION_SECRET`, so a copy of the volume alone doesn't leak them.
+
+**Trade-offs:** Changing `CHATBOT_SESSION_SECRET` makes the stored App secrets unreadable: the page then asks to create the App again. Deleting the `chatbot_data` volume has the same effect. The redirect after sign-in is limited to `/` and `/admin`, to rule out open redirects. Next parts: repository selection with automatic Jenkins setup (App credentials, one multibranch job per repo), the chatbot cloning with App tokens instead of `CHATBOT_CLONE_TOKEN`, and an AI-model settings form.
+
+---
+
+## 2026-12-12 — Jenkins job is a multibranch pipeline, re-scanned every minute
+
+**Context:** On a first run, two bugs in the single `pipelineJob` with `branches('**')` and `scm('H/1 * * * *')`:
+1. **It polled hourly, not every minute.** In the script console, the live `H/1 * * * *` trigger matched exactly one minute per hour (minute 21 for this job name): Jenkins reads `H/1` as one hashed minute. PRs waited up to an hour.
+2. **It rebuilt the same commit forever.** The git plugin's polling treats any branch head it hasn't recorded as built as a change. Its build chooser, though, skips heads already contained in a built commit's history (here `master` and a stacked PR branch were ancestors of the demo PR). So each poll said "changes found", and each build fell back to rebuilding the last commit. That posted a duplicate PR comment and made a fresh LLM call per poll. Switching to every-minute polling turned this into a build per minute (6 duplicate comments before the job was disabled); with `H/1` it was one per hour. The same mechanism meant a stacked PR (#7) never got a build of its own.
+
+**Decision:** `multibranchPipelineJob` with a `git` branch source and `periodicFolderTrigger { interval('1m') }`. Jenkins keeps one sub-job per branch, builds each once per new commit, and is set to drop a branch's sub-job when the branch is deleted (`discardOldItems`, not yet exercised). Verified on the live instance: 6 branches got one build each, none rebuilt over the next 4 minutes, and PR #7 got its own build and comment. The branch source fetches all heads (`+refs/heads/*`), so the Jenkinsfile's merge-base step still finds `origin/master`. No new plugins: `workflow-aggregator` and `git` provide it.
+
+**Trade-offs:** Existing installs must delete the old job before applying the new `jenkins.yaml` (MANUAL_STEPS §3e); Jenkins can't change an item's type. The first scan builds every branch once, so each open PR gets one more comment. The repo URL line is now `remote(...)`; `preflight.py` accepts both forms.
+
+---
+
+## 2026-12-12 — Semgrep also runs `p/security-audit` and `p/python`
+
+**Context:** A test PR with `eval()` on input, `subprocess(..., shell=True)` on input, `pickle.loads` on untrusted bytes and an f-string SQL query got **0** Semgrep findings: `p/ci` has no rules for these. Only the AI review caught them, so the code scan added nothing.
+
+**Decision:** `scan_code.sh` passes `--config=p/ci --config=p/security-audit --config=p/python`. Run on the same file, `p/security-audit` found `eval`, `shell=True` and `pickle`; `p/python` found `shell=True`. Semgrep runs all three in one pass; one line can still be reported by two different rules.
+
+**Trade-off:** More rules mean more advisory noise (security-audit flags patterns that need a human look, not only confirmed bugs). Only `ERROR`-severity results block (`post_comment.py`), so the extra `WARNING`/`INFO` results show in the PR comment without failing the check. All three are still fetched from the registry at runtime (see the 2026-11-22 entry).
+
+---
+
 ## 2026-12-11 — First-run setup: one guide, a setup script and a preflight check
 
 **Context:** Everything was built and merged, but a first run meant reading MANUAL_STEPS end to end, hand-generating three secrets, and finding mistakes only after a 15-minute image build. Goal: a fresh clone reaches a working platform by following one page, `docs/FIRST_RUN.md`.
@@ -201,7 +338,7 @@ Two features the v1 designs had deferred, built on request.
 
 ## 2026-11-22 — Pipeline trigger: SCM polling
 
-**Decision:** Jenkins uses SCM polling (`H/1 * * * *`) instead of GitHub webhooks.
+**Decision:** Jenkins uses SCM polling (`H/1 * * * *`) instead of GitHub webhooks. *(Superseded 2026-12-12: a multibranch job re-scanning every minute; see that entry.)*
 
 **Reason:** Jenkins is running locally on a developer machine; no public URL is available to receive GitHub webhook POST requests. Alternatives considered:
 

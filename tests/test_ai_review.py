@@ -6,6 +6,9 @@ from scripts.ai_review import (
     build_chunks,
     build_prompt,
     call_llm,
+    LLMRefused,
+    review_chunks,
+    split_chunk,
     chunk_contains_secret,
     get_changed_files,
     main,
@@ -57,11 +60,114 @@ def test_build_chunks_splits_oversized_file_by_hunk():
     assert chunks[0]["chunk_count"] == 2
 
 
-def test_build_chunks_truncates_single_hunk_larger_than_cap():
-    one_giant_hunk = "@@ -1,500 +1,500 @@\n" + "x\n" * 500
-    chunks = build_chunks({"huge.py": one_giant_hunk}, max_lines=100)
-    assert len(chunks) == 1
-    assert len(chunks[0]["diff"].splitlines()) <= 100
+def test_build_chunks_splits_a_long_new_file_without_losing_lines():
+    body = [f"+line {i}" for i in range(1, 501)]
+    chunks = build_chunks({"new.py": "@@ -0,0 +1,500 @@\n" + "\n".join(body) + "\n"}, max_lines=100)
+    assert all(len(c["diff"].splitlines()) <= 100 for c in chunks)
+    sent = [line for c in chunks for line in c["diff"].splitlines() if not line.startswith("@@")]
+    assert sent == body
+    assert chunks[1]["diff"].startswith("@@ -0,0 +100,99 @@\n+line 100\n")
+
+
+def test_split_hunk_headers_count_removed_and_context_lines():
+    hunk = "@@ -10,3 +20,3 @@ def f():\n a\n-b\n+c\n d\n\\ No newline at end of file\n"
+    chunks = build_chunks({"a.py": hunk}, max_lines=3)
+    assert [c["diff"].splitlines()[0] for c in chunks] == ["@@ -10,2 +20,1 @@", "@@ -12,1 +21,2 @@", "@@ -13,0 +23,0 @@"]
+
+
+# --- rate limits and size limits ---
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+        self.slept = []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def review(chunks, ask, secret=lambda diff: False):
+    clock = Clock()
+    with patch("scripts.ai_review.chunk_contains_secret", side_effect=secret):
+        return review_chunks(chunks, ask, clock=clock, sleep=clock.sleep), clock
+
+
+def chunk(name, lines=1):
+    return build_chunks({name: f"@@ -0,0 +1,{lines} @@\n" + "+x\n" * lines}, max_lines=10_000)[0]
+
+
+def test_review_waits_out_the_rate_limit_and_retries_the_same_chunk():
+    ask = MagicMock(side_effect=[[], LLMRefused(429, 40.0), LLMRefused(429), [{"file": "b.py"}]])
+    out, clock = review([chunk("a.py"), chunk("b.py")], ask)
+    assert (out["reviewed"], out["total"], out["reason"]) == (2, 2, "")
+    assert out["findings"] == [{"file": "b.py"}]
+    assert clock.slept == [40.0, 20]
+    assert [c.args[0]["file"] for c in ask.call_args_list] == ["a.py", "b.py", "b.py", "b.py"]
+
+
+def test_review_gives_up_when_the_wait_exceeds_the_time_left():
+    # A used-up daily limit: hours to wait.
+    ask = MagicMock(side_effect=[[], LLMRefused(429, 7200.0)])
+    out, clock = review([chunk("a.py"), chunk("b.py"), chunk("c.py")], ask)
+    assert (out["reviewed"], out["total"]) == (1, 3)
+    assert out["reason"] == "AI provider's rate limit reached" and clock.slept == []
+
+
+def test_review_splits_a_chunk_the_provider_calls_too_large():
+    seen = []
+
+    def ask(c):
+        seen.append(len(c["diff"].splitlines()))
+        if seen[-1] > 60:
+            raise LLMRefused(413)
+        return []
+
+    out, _ = review([chunk("big.py", 100)], ask)
+    assert out["reviewed"] == out["total"] >= 2 and out["reason"] == ""
+    assert split_chunk(chunk("small.py", 5)) == []
+
+
+def test_review_reports_a_chunk_that_stays_too_large():
+    out, _ = review([chunk("a.py", 100)], MagicMock(side_effect=LLMRefused(413)))
+    assert out["reviewed"] == 0 and out["reason"] == "some parts too large for the AI provider"
+
+
+def test_review_stops_at_once_on_a_bad_key_but_not_on_a_server_error():
+    ask = MagicMock(side_effect=LLMRefused(401))
+    out, _ = review([chunk("a.py"), chunk("b.py")], ask)
+    assert ask.call_count == 1 and out["reason"] == "AI provider error (HTTP 401)"
+    out, _ = review([chunk("a.py"), chunk("b.py")], MagicMock(side_effect=[LLMRefused(500), []]))
+    assert out["reviewed"] == 1
+
+
+def test_call_llm_passes_on_status_and_retry_after():
+    import io
+    import urllib.error
+    error = urllib.error.HTTPError("u", 429, "Too Many", {"retry-after": "12.5"}, io.BytesIO(b""))
+    with patch("urllib.request.urlopen", side_effect=error), _pytest.raises(LLMRefused) as e:
+        call_llm("p", "https://api.openai.com/v1", "m", "k")
+    assert (e.value.status, e.value.retry_after) == (429, 12.5)
+
+
+def test_split_file_is_scanned_whole_and_tests_are_reviewed_last(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost/v1")
+    monkeypatch.chdir(tmp_path)
+    long_diff = "@@ -0,0 +1,400 @@\n" + "+k\n" * 400
+    diffs = {"tests/test_a.py": "@@ -1 +1 @@\n+t\n", "long.py": long_diff, "b.py": "@@ -1 +1 @@\n+b\n"}
+    asked = []
+    # Only the uncut diff looks like a secret, as with a key cut in half.
+    with patch("scripts.ai_review.get_changed_files", return_value=list(diffs)), \
+         patch("scripts.ai_review.get_file_diff", side_effect=lambda f, _: diffs[f]), \
+         patch("scripts.ai_review.chunk_contains_secret", side_effect=lambda d: d == long_diff), \
+         patch("scripts.ai_review.call_llm", side_effect=lambda p, *a: asked.append(p) or []):
+        main()
+    assert ["File: b.py" in asked[0], "File: tests/test_a.py" in asked[1], len(asked)] == [True, True, 2]
+    data = json.loads((tmp_path / "findings" / "ai_review.json").read_text())
+    assert data["partial"] is True and data["reason"] == "possible secrets not sent"
 
 
 def _mock_llm_response(content_str):

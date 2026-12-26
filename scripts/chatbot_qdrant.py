@@ -26,6 +26,12 @@ def clear_collection(client, repo_id: str) -> None:
     client.delete(collection_name=collection_name(repo_id), points_selector=FilterSelector(filter={}))
 
 
+def drop_collection(client, repo_id: str) -> None:
+    name = collection_name(repo_id)
+    if client.collection_exists(name):
+        client.delete_collection(name)
+
+
 def upsert_chunks(client, repo_id: str, chunks: list, batch_size: int = _DEFAULT_BATCH_SIZE) -> None:
     from qdrant_client.models import PointStruct
 

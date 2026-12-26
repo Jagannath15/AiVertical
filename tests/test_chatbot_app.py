@@ -275,3 +275,59 @@ def test_healthz_needs_no_login_and_reveals_nothing(client, svc):
     resp = client.get("/healthz")
     assert resp.status_code == 200 and resp.json() == {"ok": True}
     svc.allowed_repos.assert_not_called()
+
+
+def test_repo_switched_on_and_off_while_running():
+    repos = {"org/a"}
+    svc = _services(allowed_repos=MagicMock(return_value={"org/a", "new/repo"}), configured_repos=lambda: repos)
+    c = _login(TestClient(create_public_app(_settings(), svc)))
+    ask = {"repo_id": "new/repo", "question": "what is this?"}
+    assert c.post("/api/ask", json=ask).status_code == 403
+    repos.add("new/repo")
+    assert c.get("/api/me").json()["repos"] == ["new/repo", "org/a"]
+    assert c.post("/api/ask", json=ask).status_code == 200
+    repos.remove("new/repo")
+    assert c.post("/api/ask", json=ask).status_code == 403
+
+
+# --- repo map and shared page files ---
+
+def test_file_list_needs_login_and_access_to_that_repo():
+    svc = _services(repo_files=MagicMock(return_value={"files": [["a.py", 3]], "total": 1}))
+    client = TestClient(create_public_app(_settings(), svc))
+    assert client.get("/api/files?repo_id=org/a").status_code == 401
+    _login(client)
+    assert client.get("/api/files?repo_id=org/b").status_code == 403
+    svc.repo_files.assert_not_called()
+    assert client.get("/api/files?repo_id=Org/A").json() == {"files": [["a.py", 3]], "total": 1}
+
+
+def test_only_known_static_files_are_served():
+    client = TestClient(create_public_app(_settings(), _services()))
+    for name in ("theme.css", "city.js"):
+        resp = client.get(f"/static/{name}")
+        assert resp.status_code == 200 and resp.headers["cache-control"] == "no-cache"
+    for name in ("admin.html", "..%2F..%2FDockerfile", "nope.js"):
+        assert client.get(f"/static/{name}").status_code == 404
+
+
+def test_list_files_reads_the_commit_and_skips_symlinks(tmp_path):
+    import subprocess
+
+    from scripts.chatbot_clone import list_files
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                       check=True, capture_output=True)
+
+    assert list_files(str(tmp_path)) == {"files": [], "total": 0}
+    git("init", "-q")
+    (tmp_path / "a b.py").write_bytes(b"12345")
+    (tmp_path / "small.txt").write_bytes(b"1")
+    git("add", ".")
+    blob = subprocess.run(["git", "-C", str(tmp_path), "hash-object", "-w", "--stdin"], input=b"/etc/passwd",
+                          capture_output=True, check=True).stdout.decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+    git("commit", "-q", "-m", "x")
+    assert list_files(str(tmp_path)) == {"files": [["a b.py", 5], ["small.txt", 1]], "total": 2}
+    assert list_files(str(tmp_path), limit=1) == {"files": [["a b.py", 5]], "total": 2}

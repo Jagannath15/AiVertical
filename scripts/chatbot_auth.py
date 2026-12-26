@@ -29,7 +29,7 @@ INCOMPLETE_TTL_SECONDS = 60
 # GitHub logins: alphanumeric or single hyphens, max 39 chars. Validated
 # before it is ever interpolated into an API URL path.
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
-_GRANTING_PERMISSIONS = {"admin", "maintain", "write", "triage", "read"}
+GRANTING_PERMISSIONS = {"admin", "maintain", "write", "triage", "read"}
 
 
 def is_valid_username(username) -> bool:
@@ -102,7 +102,7 @@ def has_repo_access(repo_id: str, username: str, pat: str, timeout: int = TIMEOU
         return False if e.code == 404 else None
     except Exception:
         return None
-    return body.get("permission") in _GRANTING_PERMISSIONS
+    return body.get("permission") in GRANTING_PERMISSIONS
 
 
 class PermissionCache:
@@ -111,43 +111,47 @@ class PermissionCache:
     In-memory: a restart empties it, which only forces a fresh check (fails
     safe). Known trade-off (design doc): a user removed on GitHub keeps
     access for up to `ttl`. A result where any check failed counts those
-    repos as no-access and is kept for `incomplete_ttl` only."""
+    repos as no-access and is kept for `incomplete_ttl` only.
+
+    `repos` is a list, or a function returning one: the admin page changes
+    it while running, and an entry made for another list is not reused."""
 
     def __init__(self, repos, pat: str, ttl: float = PERMISSION_TTL_SECONDS,
                  check=has_repo_access, clock=time.monotonic,
                  incomplete_ttl: float = INCOMPLETE_TTL_SECONDS):
-        self._repos = [r.lower() for r in repos]
+        self._repos = repos if callable(repos) else lambda: repos
         self._pat = pat
         self._ttl = ttl
         self._incomplete_ttl = incomplete_ttl
         self._check = check
         self._clock = clock
-        self._entries = {}      # username -> (expires_at, frozenset)
+        self._entries = {}      # username -> (expires_at, allowed, repos checked)
         self._generation = {}   # username -> int, bumped by invalidate()
         self._lock = threading.Lock()
 
     def allowed_repos(self, username: str) -> set:
         now = self._clock()
+        repos = sorted({r.lower() for r in self._repos()})
         with self._lock:
             entry = self._entries.get(username)
-            if entry and now < entry[0]:
+            if entry and now < entry[0] and entry[2] == repos:
                 return set(entry[1])
             generation = self._generation.get(username, 0)
 
         # Checks run in parallel: with N repos and a slow GitHub, sequential
         # checks would make a request wait N x the per-request timeout.
-        workers = max(1, min(8, len(self._repos)))
+        workers = max(1, min(8, len(repos)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda r: self._check(r, username, self._pat), self._repos))
+            results = list(pool.map(lambda r: self._check(r, username, self._pat), repos))
 
-        allowed = {repo for repo, ok in zip(self._repos, results) if ok is True}
+        allowed = {repo for repo, ok in zip(repos, results) if ok is True}
         complete = all(r is not None for r in results)
         expires = now + (self._ttl if complete else self._incomplete_ttl)
         with self._lock:
             # Skip the write if invalidate() ran while we were checking -
             # otherwise this older result would undo a fresh login's re-check.
             if self._generation.get(username, 0) == generation:
-                self._entries[username] = (expires, frozenset(allowed))
+                self._entries[username] = (expires, frozenset(allowed), repos)
         return allowed
 
     def invalidate(self, username: str) -> None:
