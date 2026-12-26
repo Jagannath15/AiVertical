@@ -75,7 +75,7 @@ def request_json(method: str, url: str, token: str = None, body=None, timeout: i
     return json.loads(raw) if raw else None
 
 
-def build_manifest(public_url: str, name: str) -> dict:
+def build_manifest(public_url: str, name: str, public: bool = True) -> dict:
     base = public_url.rstrip("/")
     # No webhook: GitHub refuses webhook URLs it can't reach (localhost), and
     # Jenkins already discovers new commits by scanning every minute.
@@ -86,7 +86,10 @@ def build_manifest(public_url: str, name: str) -> dict:
         "callback_urls": [f"{base}/oauth/callback"],
         "setup_url": f"{base}/admin/github-app/installed",
         "setup_on_update": True,
-        "public": False,
+        # Only its owner can sign in through a private App (everyone else gets a
+        # 404 from GitHub). Being public also lets strangers install it, which
+        # gives them nothing: GitHubAppClient ignores their installations.
+        "public": public,
         "default_permissions": dict(APP_PERMISSIONS),
         "default_events": [],
     }
@@ -99,6 +102,17 @@ def manifest_form_action(owner_type: str, org: str, state: str) -> str:
             raise GitHubAppError("invalid organization name")
         return f"{WEB}/organizations/{urllib.parse.quote(org)}/settings/apps/new?{query}"
     return f"{WEB}/settings/apps/new?{query}"
+
+
+def is_public(slug: str, request=request_json) -> bool:
+    """Whether anyone can sign in through the App, or only its owner."""
+    try:
+        request("GET", f"{API}/apps/{urllib.parse.quote(slug)}")  # no token: private Apps read as 404
+        return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
 
 
 def convert_manifest(code: str, request=request_json) -> dict:
@@ -144,10 +158,15 @@ def _parse_expiry(text: str) -> float:
 
 class GitHubAppClient:
     """API access as the App: lists installations and hands out cached
-    installation tokens (valid 1 h at GitHub, refreshed 5 min early)."""
+    installation tokens (valid 1 h at GitHub, refreshed 5 min early).
 
-    def __init__(self, app_id: int, pem: str, request=request_json, clock=time.time):
+    Only installations on `owner`, the account the App belongs to, count.
+    Anyone can install a public App on a repo of their own, and an admin of
+    an installed repo is an admin of this platform."""
+
+    def __init__(self, app_id: int, pem: str, owner: str, request=request_json, clock=time.time):
         self.app_id = app_id
+        self._owner = owner.lower()
         self._pem = pem
         self._request = request
         self._clock = clock
@@ -159,8 +178,25 @@ class GitHubAppClient:
         return app_jwt(self.app_id, self._pem, now=self._clock())
 
     def installations(self) -> list:
-        data = self._request("GET", f"{API}/app/installations?per_page=100", token=self._jwt()) or []
-        return [{"id": int(i["id"]), "account": (i.get("account") or {}).get("login", "")} for i in data]
+        # Looked up by account, not by listing: strangers' installations could
+        # fill any number of pages.
+        found = []
+        for kind in ("users", "orgs"):
+            try:
+                data = self._request("GET", f"{API}/{kind}/{urllib.parse.quote(self._owner)}/installation",
+                                     token=self._jwt())
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                continue
+            if self._is_owner(data):
+                found.append({"id": int(data["id"]), "account": data["account"]["login"]})
+                break
+        return found
+
+    def _is_owner(self, installation) -> bool:
+        login = ((installation or {}).get("account") or {}).get("login", "")
+        return bool(login) and login.lower() == self._owner
 
     def token_for(self, installation_id: int) -> str:
         with self._lock:
@@ -211,6 +247,8 @@ class GitHubAppClient:
             if e.code == 404:
                 raise GitHubAppError(f"the GitHub App isn't installed on {repo_id}") from e
             raise
+        if not self._is_owner(data):
+            raise GitHubAppError(f"{repo_id} doesn't belong to the GitHub App's owner")
         installation_id = int(data["id"])
         with self._lock:
             self._installation_ids[repo_id] = (installation_id, self._clock() + INSTALLATION_CACHE_SECONDS)

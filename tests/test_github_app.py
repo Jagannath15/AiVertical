@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from scripts.github_app import (APP_PERMISSIONS, GitHubAppClient, GitHubAppError, app_jwt, build_manifest,
-                                convert_manifest, install_url, is_valid_app_name, manifest_form_action)
+                                convert_manifest, install_url, is_public, is_valid_app_name, manifest_form_action)
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +33,8 @@ def test_manifest_points_every_url_at_this_server_and_asks_least_privilege():
     assert m["default_permissions"] == APP_PERMISSIONS
     assert APP_PERMISSIONS == {"contents": "read", "metadata": "read",
                                "pull_requests": "write", "statuses": "write"}
-    assert m["public"] is False
+    assert m["public"] is True  # others could not sign in otherwise
+    assert build_manifest("https://bot.example.com", "x", public=False)["public"] is False
     assert "hook_attributes" not in m and m["default_events"] == []
     json.dumps(m)  # must serialize for the form post
 
@@ -112,8 +113,10 @@ class FakeGitHub:
 
     def __call__(self, method, url, token=None, body=None):
         self.calls.append((method, url))
-        if url.endswith("/app/installations?per_page=100"):
-            return [{"id": i, "account": {"login": f"acct{i}"}} for i in self.repos]
+        if url.endswith("/users/acme/installation"):
+            raise _http_error(404)  # an organization, not a user
+        if url.endswith("/orgs/acme/installation"):
+            return {"id": 1, "account": {"login": "Acme"}}
         if "/access_tokens" in url:
             self.token_n += 1
             return {"token": f"tok{self.token_n}", "expires_at": "2026-12-12T11:00:00Z"}
@@ -137,7 +140,7 @@ T0 = 1_797_069_600.0  # 2026-12-12T10:00:00Z
 def test_installation_token_is_cached_until_five_minutes_before_expiry(keypair):
     fake = FakeGitHub()
     now = [T0]
-    client = GitHubAppClient(42, keypair[0], request=fake, clock=lambda: now[0])
+    client = GitHubAppClient(42, keypair[0], "acme", request=fake, clock=lambda: now[0])
     assert client.token_for(7) == "tok1"
     now[0] = T0 + 50 * 60          # 10 min left: still cached
     assert client.token_for(7) == "tok1"
@@ -146,16 +149,34 @@ def test_installation_token_is_cached_until_five_minutes_before_expiry(keypair):
 
 
 def test_installed_repos_maps_every_repo_to_its_installation(keypair):
-    fake = FakeGitHub(repos_per_install={1: ["Org/A", "org/b"], 2: [f"me/r{i}" for i in range(130)]})
-    client = GitHubAppClient(42, keypair[0], request=fake, clock=lambda: T0)
+    fake = FakeGitHub(repos_per_install={1: ["Acme/A"] + [f"acme/r{i}" for i in range(130)]})
+    client = GitHubAppClient(42, keypair[0], "acme", request=fake, clock=lambda: T0)
     repos = client.installed_repos()
-    assert repos["org/a"] == 1 and repos["org/b"] == 1
-    assert repos["me/r129"] == 2 and len(repos) == 132  # second installation needed 2 pages
+    assert repos["acme/a"] == 1 and repos["acme/r129"] == 1 and len(repos) == 131  # needed 2 pages
+
+
+def test_installations_by_strangers_are_ignored(keypair):
+    # Anyone can install a public App; an admin of an installed repo is an
+    # admin here, so only the owner's own installation may count.
+    def request(method, url, token=None, body=None):
+        return {"id": 666, "account": {"login": "mallory"}}
+
+    client = GitHubAppClient(42, keypair[0], "acme", request=request, clock=lambda: T0)
+    assert client.installed_repos() == {}
+    with pytest.raises(GitHubAppError, match="owner"):
+        client.installation_for("mallory/own-repo")
+
+
+def test_is_public_reads_a_404_as_private():
+    def private(*a):
+        raise _http_error(404)
+    assert is_public("x", request=lambda *a: {}) is True
+    assert is_public("x", request=private) is False
 
 
 def test_repo_permission(keypair):
     fake = FakeGitHub(permissions={"alice": "admin", "bob": "write", "eve": 500})
-    client = GitHubAppClient(42, keypair[0], request=fake, clock=lambda: T0)
+    client = GitHubAppClient(42, keypair[0], "acme", request=fake, clock=lambda: T0)
     assert client.repo_permission("org/a", "alice", 1) == "admin"
     assert client.repo_permission("org/a", "bob", 1) == "write"
     assert client.repo_permission("org/a", "nobody", 1) == "none"   # 404
@@ -171,9 +192,9 @@ def test_clone_token_is_limited_to_one_repo_and_read_only(keypair):
 
     def request(method, url, token=None, body=None):
         calls.append((method, url, body))
-        return {"id": 7} if url.endswith("/installation") else {"token": "ghs_x", "expires_at": "2030-01-01T00:00:00Z"}
+        return {"id": 7, "account": {"login": "acme"}} if url.endswith("/installation") else {"token": "ghs_x", "expires_at": "2030-01-01T00:00:00Z"}
 
-    c = GitHubAppClient(42, keypair[0], request=request)
+    c = GitHubAppClient(42, keypair[0], "acme", request=request)
     assert c.clone_token("acme/web") == "ghs_x"
     assert calls == [
         ("GET", "https://api.github.com/repos/acme/web/installation", None),
@@ -188,9 +209,9 @@ def test_installation_is_cached_and_missing_one_is_explained(keypair):
         calls.append(url)
         if "gone" in url:
             raise _http_error(404)
-        return {"id": 7}
+        return {"id": 7, "account": {"login": "acme"}}
 
-    c = GitHubAppClient(42, keypair[0], request=request)
+    c = GitHubAppClient(42, keypair[0], "acme", request=request)
     assert c.installation_for("acme/web") == c.installation_for("acme/web") == 7
     assert len(calls) == 1
     with pytest.raises(GitHubAppError, match="isn't installed on acme/gone"):

@@ -43,7 +43,7 @@ def make(oauth=True, converted=None, client=None, exchange_user="alice", **backe
     store = SettingsStore(":memory:", settings.session_secret)
     clients = []
 
-    def factory(app_id, pem):
+    def factory(app_id, pem, owner):
         c = client or FakeAppClient(app_id, pem)
         clients.append(c)
         return c
@@ -141,7 +141,7 @@ def test_conversion_failure_sends_back_a_fixed_error_key():
 
 
 def test_full_setup_stores_the_app_signs_in_through_it_and_lands_on_admin():
-    http, backend, store, exchange, convert = make()
+    http, backend, store, exchange, convert = make(oauth=False)
     query, resp = create_app(http, backend)
     convert.assert_called_once_with("abc")
     assert query["client_id"] == ["Iv1.app"]                     # sign-in now uses the App
@@ -173,10 +173,20 @@ def test_login_without_app_or_oauth_app_explains_instead_of_redirecting():
     assert resp.status_code == 503 and "/admin" in resp.json()["detail"]
 
 
-def test_login_falls_back_to_env_oauth_app_until_the_app_exists():
-    http, *_ = make()
-    query, _ = sign_in(http)
+def test_login_prefers_the_env_oauth_app_which_every_account_can_use():
+    http, backend, *_ = make()
+    assert sign_in(http)[0]["client_id"] == ["cid"]
+    query, _ = create_app(http, backend)
     assert query["client_id"] == ["cid"]
+    assert backend.is_admin("alice")
+
+
+@pytest.mark.parametrize("oauth,public,state", [(True, False, "ok"), (False, True, "ok"), (False, False, "warn")])
+def test_health_warns_when_only_the_owner_can_sign_in(monkeypatch, oauth, public, state):
+    http, backend, *_ = make(oauth=oauth)
+    create_app(http, backend)
+    monkeypatch.setattr("scripts.chatbot_admin.is_public", lambda slug: public)
+    assert backend._check_sign_in()[0] == state
 
 
 @pytest.mark.parametrize("nxt,landing", [("/admin", "/admin"), ("https://evil.example", "/"), ("//evil", "/")])
@@ -454,7 +464,7 @@ def test_health_reports_each_part_and_hides_raw_errors(monkeypatch):
     monkeypatch.setattr("scripts.chatbot_llm.check", lambda config: ("warn", "no model"))
     resp = http.get("/admin/api/health")
     states = {c["name"]: c["state"] for c in resp.json()["checks"]}
-    assert states == {"GitHub App": "ok", "Jenkins": "error", "AI model": "warn", "Search database": "ok",
+    assert states == {"GitHub App": "ok", "Sign-in": "ok", "Jenkins": "error", "AI model": "warn", "Search database": "ok",
                       "Chatbot index": "ok"}
     assert "secret detail" not in resp.text
 

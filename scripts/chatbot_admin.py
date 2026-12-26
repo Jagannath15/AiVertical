@@ -31,7 +31,7 @@ from pydantic import BaseModel
 from scripts import chatbot_llm
 from scripts.chatbot_auth import exchange_code_for_username, is_valid_username
 from scripts.github_app import (GitHubAppClient, GitHubAppError, build_manifest, convert_manifest,
-                                install_url, is_valid_app_name, manifest_form_action)
+                                install_url, is_public, is_valid_app_name, manifest_form_action)
 from scripts.jenkins_sync import build_payload, job_name
 from scripts.jenkins_sync import sync as _default_sync
 
@@ -103,7 +103,8 @@ class AdminBackend:
             return None
         with self._lock:
             if self._client is None or self._client.app_id != app["id"]:
-                self._client = self._client_factory(app["id"], self._store.get(APP_SECRETS_KEY)["pem"])
+                self._client = self._client_factory(app["id"], self._store.get(APP_SECRETS_KEY)["pem"],
+                                                    app["owner"])
             return self._client
 
     def setup_needed(self) -> bool:
@@ -119,7 +120,8 @@ class AdminBackend:
         if not is_valid_app_name(name):
             raise GitHubAppError("App name: 1-34 letters, digits, spaces, dots, dashes or underscores")
         action = manifest_form_action(owner_type, org, state)
-        return action, build_manifest(self._settings.public_url, name)
+        # Members of an organization can sign in through its private App.
+        return action, build_manifest(self._settings.public_url, name, public=owner_type == "user")
 
     def complete(self, code: str) -> dict:
         app = self._convert(code)
@@ -136,13 +138,14 @@ class AdminBackend:
     # --- sign-in ---
 
     def login_client(self):
-        """(client_id, client_secret) to sign in with: the GitHub App's once it
-        exists, else the OAuth App from .env (older installs), else None."""
+        """(client_id, client_secret) to sign in with: the OAuth App from .env if
+        there is one, since every GitHub account can use it, else the GitHub
+        App's (a private one only lets its owner in), else None."""
+        if self._settings.oauth_client_id and self._settings.oauth_client_secret:
+            return self._settings.oauth_client_id, self._settings.oauth_client_secret
         app = self.app_config()
         if app:
             return app["client_id"], self._store.get(APP_SECRETS_KEY)["client_secret"]
-        if self._settings.oauth_client_id and self._settings.oauth_client_secret:
-            return self._settings.oauth_client_id, self._settings.oauth_client_secret
         return None
 
     def exchange_code(self, code: str):
@@ -289,6 +292,14 @@ class AdminBackend:
             return "warn", "Connected, but the App isn't installed on any repository."
         return "ok", f"The App can reach {count} repositor{'y' if count == 1 else 'ies'}"
 
+    def _check_sign_in(self):
+        app = self.app_config()
+        if (self._settings.oauth_client_id and self._settings.oauth_client_secret) or is_public(app["slug"]):
+            return "ok", "Open to any GitHub account. People only see repositories they can open on GitHub."
+        who = f"members of {app['owner']}" if app.get("owner_type") == "Organization" else app["owner"]
+        return "warn", (f"Only {who} can sign in; others get a 404 from GitHub. To let them in, open the App's "
+                        "settings on GitHub, then Advanced, then “Make public”.")
+
     def _check_jenkins(self):
         if self._jenkins is None:
             return "warn", "Not connected: set JENKINS_ADMIN_PASSWORD for the chatbot service."
@@ -319,6 +330,7 @@ class AdminBackend:
         """One entry per part of the platform, checked at the same time."""
         checks = [
             ("GitHub App", self._check_github, "GitHub didn't answer, or refused the App."),
+            ("Sign-in", self._check_sign_in, "GitHub didn't say whether others can sign in."),
             ("Jenkins", self._check_jenkins, "Jenkins didn't answer, or refused the password."),
             ("AI model", lambda: chatbot_llm.check(self.llm_config()), "The check failed."),
             ("Search database", self._check_qdrant, "Qdrant didn't answer. The chatbot can't search."),

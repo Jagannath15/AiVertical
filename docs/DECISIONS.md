@@ -4,6 +4,20 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Any GitHub account can sign in; strangers' App installs don't count
+
+**Context:** Once the GitHub App existed, sign-in went through it. The App was created private, and GitHub shows a 404 to everyone but the owner of a private App, so nobody else could sign in. Making it public was not safe by itself: anyone can install a public App on a repo of their own, and an admin of an installed repo is an admin of this platform.
+
+**Decision:**
+- **Only installations on the App owner's account count**, for the repository list, admin rights and tokens. They are looked up by account, so strangers' installations are never listed.
+- **The OAuth App from `.env` is used for sign-in when it is set**, because every GitHub account can use it. Otherwise the GitHub App is.
+- **New Apps under a personal account are created public.** Apps under an organization stay private, since its members can sign in anyway.
+- **The Health panel warns** when only the owner can sign in, and says how to change it.
+
+**Trade-offs:** An App now covers one account; repos of a second organization need their own installation of this platform. An App that already exists has to be made public by hand if there is no OAuth App.
+
+---
+
 ## 2026-12-26 — Admin page, part 4: AI model and health; AI reviews wait for rate limits
 
 **Context:** The AI model lived in `.env`, and its key had to be typed into Jenkins as well. Nothing showed which part of the platform was broken. AI reviews of large PRs covered only a few parts (3 of 27 on one PR), with no reason given: Groq's free plan allows 8,000 tokens a minute, and the review sent everything at once and dropped every part the provider refused.
