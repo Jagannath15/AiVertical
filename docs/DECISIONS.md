@@ -4,6 +4,18 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Pull requests opened late are reviewed too
+
+**Context:** Jenkins builds a commit once, about a minute after the push. If no PR was open by then, the pipeline stopped as NOT_BUILT, and opening the PR later triggered nothing. The PR stayed unreviewed, with no comment or status, until the next push.
+
+**Decision:** `jenkins/init.groovy.d/late-prs.groovy` runs inside Jenkins every minute, for every multibranch job. If a branch's last build ended NOT_BUILT and that same commit now has an open PR, it builds the branch again. It asks GitHub only while a branch is waiting for a PR. A build that began more than a minute after the PR was opened is never repeated, so it can't loop.
+
+**Alternatives:** GitHub's own PR discovery (`github-branch-source`) also handles this, but it builds PRs under other job names, adds a second commit status, and throttles API use in ways that fit badly with scanning every minute. Webhooks need a public URL.
+
+**Trade-offs:** A branch that never gets a PR costs one GitHub request per repository per minute, until it is deleted (the limit is 5,000 an hour). PRs from forks are still not reviewed.
+
+---
+
 ## 2026-12-26 — Admin page, part 3: the chatbot reads repos through the GitHub App
 
 **Context:** The chatbot still needed its own hand-made token (`CHATBOT_CLONE_TOKEN`) and a fixed repo list (`REPOS`), read once at startup.

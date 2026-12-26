@@ -80,7 +80,7 @@ pipeline {
                         }
                         if (!pr || pr == 'none') {
                             currentBuild.result = 'NOT_BUILT'
-                            echo "No open PR for branch ${branch}. Skipping scanner stages."
+                            echo "No open PR for branch ${branch}. Skipping scanner stages. Opening one starts a new build within about a minute."
                             return
                         }
                         env.PR_NUMBER = pr

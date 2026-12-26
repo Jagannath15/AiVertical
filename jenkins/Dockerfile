@@ -81,6 +81,11 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 # ── Back to unprivileged jenkins user ─────────────────────────────────────────
 USER jenkins
 
+# Runs at every start. ".override": replace the copy in an existing Jenkins home
+# too; without it, only a brand-new install would get changes.
+COPY --chown=jenkins:jenkins jenkins/init.groovy.d/late-prs.groovy \
+     /usr/share/jenkins/ref/init.groovy.d/late-prs.groovy.override
+
 # The platform's review pipeline and scanners. Jobs the admin page creates run
 # this copy against each repo they check out, so repos need no Jenkinsfile of
 # their own, and a PR can't edit the scanners that judge it. Last in the file:
