@@ -328,3 +328,56 @@ def test_repo_routes_are_admin_only():
     assert stranger.post("/admin/api/repos", json={"repos": {"acme/web": {"review": True}}}).status_code == 403
     assert stranger.post("/admin/api/sync").status_code == 403
     assert not sync.payloads
+
+
+# --- chatbot switch ---
+
+def save(http, repos):
+    return http.post("/admin/api/repos", json={"repos": repos})
+
+
+def test_chat_switch_queues_indexing_and_removal_without_touching_jenkins():
+    http, backend, store, _, sync = admin_with_repos()
+    backend.index_jobs = jobs = MagicMock()
+    jobs.status.return_value = {"state": "queued"}
+    data = save(http, {"acme/web": {"chat": True}}).json()
+    web = next(r for r in data["repos"] if r["id"] == "acme/web")
+    assert web["chat"] and not web["review"] and web["index"] == {"state": "queued"}
+    jobs.enqueue.assert_called_once_with("acme/web")
+    assert backend.chat_repos() == {"acme/web"} and not sync.payloads
+
+    save(http, {"acme/web": {"chat": False}})
+    jobs.discard.assert_called_once_with("acme/web")
+    assert backend.chat_repos() == set()
+
+
+def test_changing_one_switch_leaves_the_other_alone():
+    http, backend, store, _, sync = admin_with_repos()
+    save(http, {"acme/web": {"review": True}})
+    save(http, {"acme/web": {"chat": True}})
+    assert backend.repo_settings()["acme/web"] == {"review": True, "chat": True}
+    assert len(sync.payloads) == 1
+
+
+def test_failed_jenkins_sync_is_retried_by_the_next_save():
+    http, backend, store, _, sync = admin_with_repos(sync=FakeSync(error=ConnectionError("down")))
+    save(http, {"acme/web": {"review": True}})
+    save(http, {"acme/web": {"chat": True}})
+    assert len(sync.payloads) == 2
+
+
+def test_repos_from_env_are_shown_as_on_and_locked():
+    client = FakeAppClient(42, "pem", repos={"org/a": 1, "acme/web": 1})
+    http, backend, *_ = make(client=client)
+    create_app(http, backend)
+    data = http.get("/admin/api/repos").json()
+    by_id = {r["id"]: r for r in data["repos"]}
+    assert by_id["org/a"]["chat"] and by_id["org/a"]["chat_locked"]
+    assert not by_id["acme/web"]["chat"] and not by_id["acme/web"]["chat_locked"]
+    assert data["env_repos"] == ["org/b"]  # in REPOS, App not installed there
+
+
+def test_index_status_is_admin_only():
+    http, *_ = admin_with_repos()
+    assert http.get("/admin/api/index-status").status_code == 200
+    assert TestClient(http.app).get("/admin/api/index-status").status_code == 401

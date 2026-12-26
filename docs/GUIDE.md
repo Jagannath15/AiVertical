@@ -119,16 +119,17 @@ Same page, then **Fine-grained tokens** → Generate new token.
 
 ### Step 3: GitHub OAuth App (chatbot login)
 
-> **Easier: skip this step and use the admin page.** Leave the two
-> `GITHUB_OAUTH_*` values blank. After Step 6, open `http://localhost:3000/admin`,
+> **Easier: skip steps 2 and 3 and use the admin page.** Leave `REPOS`,
+> `CHATBOT_CLONE_TOKEN` and the two `GITHUB_OAUTH_*` values blank. After Step 6, open `http://localhost:3000/admin`,
 > get the setup code with
 > `docker compose logs chatbot | grep "Admin setup code"`, and click
 > **Create on GitHub**. That creates a GitHub App with least-privilege
 > permissions, and sign-in uses it. Nobody copies a client secret.
 > Then click **Add or remove repositories on GitHub**, install the App on
-> the repos you want, and switch **PR review** on for each. **Save and set up
-> Jenkins** creates the Jenkins credentials and one job per repo. Repos need
-> no Jenkinsfile, and Step 7 below isn't needed for them.
+> the repos you want, and switch on **PR review**, **Chatbot** or both for each.
+> **Save changes** creates the Jenkins credentials and one job per reviewed repo,
+> and indexes the chatbot's repos. Repos need no Jenkinsfile, and Step 7 below
+> isn't needed for them.
 > Who can open the admin page afterwards: whoever created the App, and anyone
 > with admin rights on a repository it is installed on.
 
@@ -150,9 +151,9 @@ It asks for:
 | Question | Answer |
 |---|---|
 | GH_REPO | `Jagannath15/AiVertical` (suggested automatically) |
-| REPOS | the repos from step 2, e.g. `Jagannath15/AiVertical` |
+| REPOS | the repos from step 2, or blank to use the admin page |
 | GITHUB_TOKEN | the step 1 token (optional; only used by preflight) |
-| CHATBOT_CLONE_TOKEN | the step 2 token |
+| CHATBOT_CLONE_TOKEN | the step 2 token (blank if REPOS is blank) |
 | GITHUB_OAUTH_CLIENT_ID / SECRET | from step 3 |
 | CHATBOT_PUBLIC_URL | `http://localhost:3000` |
 | LLM settings | see the table below |
@@ -315,14 +316,14 @@ From then on a failing PR can't be merged.
   checked-out repo, so today it scans AiVertical itself. Scanning other repos
   needs either a copy of these files in them or a change so Jenkins uses this
   repo's scripts for any repo. The chatbot is not limited this way: it can index
-  any repo in `REPOS`.
+  any repo in `REPOS` or switched on at `/admin`.
 - **Linting depends on the repo's root files.** The linter picks the language from
   `pyproject.toml`, `requirements.txt`, `package.json`, `go.mod` or `pom.xml`.
   This repo has none of them, so its Linters row says "none" and passes.
 - **Builds are not instant.** Jenkins checks GitHub every minute instead of using
   a webhook, so builds start up to a minute late. A webhook needs a public URL.
 - **There is no per-user limit on chatbot questions.** With public repos in
-  `REPOS`, anyone with a GitHub account who can reach the URL can use your LLM
+  `REPOS` or switched on at `/admin`, anyone with a GitHub account who can reach the URL can use your LLM
   budget.
 - **Moving to another server** means updating `CHATBOT_PUBLIC_URL` and the OAuth
   App's callback URL (`MANUAL_STEPS.md` section 6).

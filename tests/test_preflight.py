@@ -66,6 +66,13 @@ def test_each_bad_setting_fails(key, value):
     assert FAIL in statuses(r)
 
 
+def test_repos_and_clone_token_may_be_left_blank_for_the_admin_page():
+    r = Report()
+    check_settings(dict(GOOD, REPOS="", CHATBOT_CLONE_TOKEN=""), r, JCASC)
+    assert FAIL not in statuses(r)
+    assert statuses(r, "chosen on the admin page") == [OK]
+
+
 def test_oauth_app_may_be_left_blank_for_the_admin_page():
     r = Report()
     check_settings(dict(GOOD, GITHUB_OAUTH_CLIENT_ID="", GITHUB_OAUTH_CLIENT_SECRET=""), r, JCASC)

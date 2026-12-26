@@ -38,7 +38,7 @@ log = logging.getLogger("chatbot")
 APP_KEY = "github_app"                  # public fields
 APP_SECRETS_KEY = "github_app.secrets"  # client_secret + private key, encrypted
 ADMINS_KEY = "admin.users"
-REPOS_KEY = "repos"                     # repo_id -> {"review": bool}
+REPOS_KEY = "repos"                     # repo_id -> {"review": bool, "chat": bool}
 LAST_SYNC_KEY = "jenkins.last_sync"
 ADMIN_CACHE_SECONDS = 5 * 60
 ADMIN_FAILED_CHECK_CACHE_SECONDS = 60
@@ -62,6 +62,7 @@ class AdminBackend:
         self._convert = convert
         self._exchange = exchange
         self._clock = clock
+        self.index_jobs = None  # chatbot_index_jobs.IndexJobs, set by the server
         self._client = None
         self._admin_cache = {}  # username -> (expires_at, bool)
         self._lock = threading.Lock()
@@ -160,17 +161,32 @@ class AdminBackend:
     def repo_settings(self) -> dict:
         return self._store.get(REPOS_KEY, {})
 
+    def chat_repos(self) -> set:
+        """Repos switched on for the chatbot here (not the ones in REPOS)."""
+        if not self.app_config():
+            return set()
+        return {r for r, v in self.repo_settings().items() if v.get("chat")}
+
+    def index_status(self) -> dict:
+        repos = self.chat_repos() | set(self._settings.normalized_repos)
+        return {r: self.index_jobs.status(r) for r in repos} if self.index_jobs else {}
+
     def repo_list(self) -> list:
         """Every repo the App is installed on, with its settings. A repo
         removed from the installation on GitHub simply drops off the list."""
         installed = self.client().installed_repos()
         config = self.repo_settings()
+        in_env = set(self._settings.normalized_repos)
+        index = self.index_status()
         out = []
         for repo_id in sorted(installed):
             review = bool(config.get(repo_id, {}).get("review"))
             out.append({
                 "id": repo_id,
                 "review": review,
+                "chat": bool(config.get(repo_id, {}).get("chat")) or repo_id in in_env,
+                "chat_locked": repo_id in in_env,  # REPOS in .env keeps it on
+                "index": index.get(repo_id),
                 "job_url": f"{self.jenkins_public_url}/job/{job_name(repo_id)}/"
                 if review and self.jenkins_public_url else None,
             })
@@ -182,10 +198,26 @@ class AdminBackend:
         if unknown:
             raise ValueError(f"the GitHub App isn't installed on: {', '.join(sorted(unknown))}")
         config = self.repo_settings()
+        chat_before = self.chat_repos()
+        review_changed = False
         for repo_id, values in changes.items():
-            config[repo_id.lower()] = {"review": bool(values.get("review"))}
+            repo = config.setdefault(repo_id.lower(), {})
+            for key in ("review", "chat"):
+                if values.get(key) is not None:
+                    changed = bool(repo.get(key)) != bool(values[key])
+                    review_changed = review_changed or (changed and key == "review")
+                    repo[key] = bool(values[key])
         self._store.set(REPOS_KEY, config)
-        return self.sync_jenkins(installed)
+        if self.index_jobs:
+            chat = self.chat_repos()
+            for repo_id in sorted(chat - chat_before):
+                self.index_jobs.enqueue(repo_id)
+            for repo_id in sorted(chat_before - chat):
+                self.index_jobs.discard(repo_id)
+        last = self.last_sync()
+        if review_changed or (last and not last["ok"]):
+            return self.sync_jenkins(installed)
+        return last
 
     def sync_jenkins(self, installed: dict = None) -> dict:
         """Makes Jenkins match the settings. The outcome is stored, so the
@@ -265,7 +297,9 @@ class ManifestBody(BaseModel):
 
 
 class RepoSettingsBody(BaseModel):
-    review: bool = False
+    # None = leave as it is
+    review: Optional[bool] = None
+    chat: Optional[bool] = None
 
 
 class ReposBody(BaseModel):
@@ -292,7 +326,15 @@ def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -
         except Exception:
             log.exception("listing the GitHub App's repositories failed")
             raise HTTPException(status_code=502, detail="Couldn't list the App's repositories on GitHub. Try again.")
-        return {"repos": repos, "last_sync": admin.last_sync(), "jenkins_url": admin.jenkins_public_url or None}
+        listed = {r["id"] for r in repos}
+        return {"repos": repos, "last_sync": admin.last_sync(), "jenkins_url": admin.jenkins_public_url or None,
+                # Indexed with CHATBOT_CLONE_TOKEN, and not covered by the App.
+                "env_repos": [r for r in settings.normalized_repos if r not in listed]}
+
+    @app.get("/admin/api/index-status")
+    def index_status(request: Request):
+        require_admin(request)
+        return {"index": admin.index_status()}
 
     @app.get("/admin/api/repos")
     def get_repos(request: Request):
@@ -303,11 +345,11 @@ def register_admin_routes(app, settings, admin: AdminBackend, static_dir: str) -
     def save_repos(body: ReposBody, request: Request):
         user = require_admin(request)
         try:
-            admin.save_repos({k: v.model_dump() for k, v in body.repos.items()})
+            admin.save_repos({k: v.model_dump(exclude_none=True) for k, v in body.repos.items()})
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         log.info("%s changed repository settings: %s", user,
-                 {k: v.model_dump() for k, v in body.repos.items()})
+                 {k: v.model_dump(exclude_none=True) for k, v in body.repos.items()})
         return repos_view()
 
     @app.post("/admin/api/sync")

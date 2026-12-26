@@ -107,16 +107,18 @@ def check_settings(v: dict, report: Report, jcasc_text: str = None) -> None:
 
     repos = [r.strip() for r in val("REPOS").split(",") if r.strip()]
     bad = [r for r in repos if not _REPO_RE.match(r)]
-    if not repos or bad:
-        report.add(FAIL, "REPOS must be comma-separated org/repo entries",
-                   f"Invalid: {', '.join(bad) or '(blank)'}")
+    if bad:
+        report.add(FAIL, "REPOS must be comma-separated org/repo entries", f"Invalid: {', '.join(bad)}")
+    elif not repos:
+        report.add(OK, "Chatbot repositories will be chosen on the admin page")
     else:
         report.add(OK, f"Chatbot indexes {len(repos)} repo(s): {', '.join(repos)}")
 
     required = {
-        "CHATBOT_CLONE_TOKEN": "fine-grained read-only PAT (FIRST_RUN step 2)",
         "CHATBOT_REINDEX_SECRET": "run python3 scripts/setup_env.py to generate it",
     }
+    if repos:  # the admin page's GitHub App needs no token here
+        required["CHATBOT_CLONE_TOKEN"] = "needed for REPOS: fine-grained read-only PAT (FIRST_RUN step 2)"
     for key, how in required.items():
         if val(key):
             report.add(OK, f"{key} set")

@@ -84,6 +84,9 @@
   .switch input:checked + span::before { transform: translateX(18px); }
   .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .changed { font-size: 11px; color: var(--warn-fg); background: var(--warn-bg); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+  .switch input:disabled + span { opacity: .55; cursor: default; }
+  .index { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .index.failed { color: var(--err-fg); }
   .sync { margin-top: 12px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
   .sync.ok { background: var(--ok-bg); color: var(--ok-fg); }
   .sync.err { background: var(--err-bg); color: var(--err-fg); }
@@ -179,22 +182,24 @@
 
   <section class="card" id="repos-card" hidden>
     <h2>Repositories</h2>
-    <p>Turn on <b>PR review</b> for a repository and Jenkins starts reviewing its pull requests within a minute. The repository needs no Jenkinsfile.</p>
+    <p><b>PR review:</b> Jenkins reviews the repository's pull requests, starting within a minute. It needs no Jenkinsfile.<br>
+    <b>Chatbot:</b> people can ask questions about the code. Only those with access to the repository on GitHub can; for a public one, that's anyone who signs in. Turning it off deletes the chatbot's copy.</p>
     <p class="muted" id="repos-loading">Loading repositories from GitHub…</p>
     <div class="inline-error" id="repos-error" hidden></div>
     <div id="repos-empty" hidden>
       <p>The App isn't installed on any repository yet.</p>
     </div>
     <table class="repos" id="repos-table" hidden>
-      <thead><tr><th>Repository</th><th>PR review</th><th>Jenkins</th></tr></thead>
+      <thead><tr><th>Repository</th><th>PR review</th><th>Chatbot</th><th>Jenkins</th></tr></thead>
       <tbody id="repos-body"></tbody>
     </table>
     <div class="actions" style="margin-top:14px">
-      <button class="btn" id="save-repos" type="button" disabled>Save and set up Jenkins</button>
+      <button class="btn" id="save-repos" type="button" disabled>Save changes</button>
       <a class="btn ghost" id="install-link">Add or remove repositories on GitHub ↗</a>
       <button class="btn ghost" id="resync" type="button" hidden>Sync Jenkins again</button>
     </div>
     <div id="sync-status" class="sync" hidden></div>
+    <p class="muted" id="env-repos" style="margin:12px 0 0;font-size:13px" hidden></p>
   </section>
 </main>
 
@@ -276,8 +281,57 @@ async function load() {
 
 // --- repositories ---
 
-let saved = {};    // repo -> review flag as last saved
-let current = {};  // repo -> review flag as shown
+const FLAGS = { review: "PR review", chat: "Chatbot" };
+let saved = {};    // repo -> {review, chat} as last saved
+let current = {};  // repo -> {review, chat} as shown
+let indexTimer = null;
+
+const isChanged = (repo) => Object.keys(FLAGS).some((f) => current[repo][f] !== saved[repo][f]);
+
+function renderIndex(box, status) {
+  box.className = "index" + (status && status.state === "failed" ? " failed" : "");
+  if (!status) box.textContent = "";
+  else if (status.state === "queued") box.textContent = "Waiting to index…";
+  else if (status.state === "indexing") box.textContent = "Indexing…";
+  else if (status.state === "ready") box.textContent = "Ready · " + status.files + " files";
+  else box.textContent = "Indexing failed. See the chatbot's log.";
+}
+
+const isBusy = (status) => Boolean(status) && (status.state === "queued" || status.state === "indexing");
+
+// Updates only the status text, so switches changed but not saved stay as they are.
+function watchIndex(busy) {
+  clearTimeout(indexTimer);
+  if (!busy) return;
+  indexTimer = setTimeout(async () => {
+    let again = true;
+    try {
+      const resp = await fetch("/admin/api/index-status");
+      if (resp.status === 401 || resp.status === 403) return;
+      if (resp.ok) {
+        const index = (await resp.json()).index;
+        for (const box of document.querySelectorAll("[data-index]")) renderIndex(box, index[box.dataset.index]);
+        again = Object.values(index).some(isBusy);
+      }
+    } catch (_) {}
+    watchIndex(again);
+  }, 3000);
+}
+
+function makeSwitch(repo, flag) {
+  const label = document.createElement("label");
+  label.className = "switch";
+  const input = document.createElement("input");
+  input.type = "checkbox"; input.checked = repo[flag];
+  input.setAttribute("aria-label", FLAGS[flag] + " for " + repo.id);
+  input.addEventListener("change", () => { current[repo.id][flag] = input.checked; updateDirty(); });
+  if (flag === "chat" && repo.chat_locked) {
+    input.disabled = true;
+    label.title = "Set by REPOS in .env";
+  }
+  label.append(input, document.createElement("span"));
+  return label;
+}
 
 function timeAgo(seconds) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - seconds));
@@ -304,10 +358,10 @@ function renderSync(sync) {
 }
 
 function updateDirty() {
-  const dirty = Object.keys(current).some((r) => current[r] !== saved[r]);
+  const dirty = Object.keys(current).some(isChanged);
   $("save-repos").disabled = !dirty;
   for (const tag of document.querySelectorAll("[data-changed]")) {
-    tag.hidden = current[tag.dataset.changed] === saved[tag.dataset.changed];
+    tag.hidden = !isChanged(tag.dataset.changed);
   }
 }
 
@@ -317,7 +371,8 @@ function renderRepos(data) {
   body.replaceChildren();
   saved = {}; current = {};
   for (const repo of data.repos) {
-    saved[repo.id] = current[repo.id] = repo.review;
+    saved[repo.id] = { review: repo.review, chat: repo.chat };
+    current[repo.id] = { ...saved[repo.id] };
     const tr = document.createElement("tr");
 
     const name = document.createElement("td");
@@ -331,15 +386,14 @@ function renderRepos(data) {
     changed.dataset.changed = repo.id;
     name.append(link, changed);
 
-    const toggle = document.createElement("td");
-    const label = document.createElement("label");
-    label.className = "switch";
-    const input = document.createElement("input");
-    input.type = "checkbox"; input.checked = repo.review;
-    input.setAttribute("aria-label", "PR review for " + repo.id);
-    input.addEventListener("change", () => { current[repo.id] = input.checked; updateDirty(); });
-    label.append(input, document.createElement("span"));
-    toggle.append(label);
+    const review = document.createElement("td");
+    review.append(makeSwitch(repo, "review"));
+
+    const chat = document.createElement("td");
+    const index = document.createElement("span");
+    index.dataset.index = repo.id;
+    renderIndex(index, repo.index);
+    chat.append(makeSwitch(repo, "chat"), index);
 
     const job = document.createElement("td");
     if (repo.job_url) {
@@ -350,13 +404,16 @@ function renderRepos(data) {
     } else {
       job.className = "muted"; job.textContent = "—";
     }
-    tr.append(name, toggle, job);
+    tr.append(name, review, chat, job);
     body.append(tr);
   }
   $("repos-table").hidden = data.repos.length === 0;
   $("repos-empty").hidden = data.repos.length !== 0;
+  $("env-repos").hidden = data.env_repos.length === 0;
+  $("env-repos").textContent = "The chatbot also covers " + data.env_repos.join(", ") + ", set by REPOS in .env.";
   renderSync(data.last_sync);
   updateDirty();
+  watchIndex(data.repos.some((r) => isBusy(r.index)));
 }
 
 async function loadRepos() {
@@ -383,8 +440,12 @@ async function withBusy(button, label, work) {
 $("save-repos").addEventListener("click", () => {
   showError("repos-error", "");
   const changes = {};
-  for (const r of Object.keys(current)) if (current[r] !== saved[r]) changes[r] = { review: current[r] };
-  withBusy($("save-repos"), "Setting up Jenkins…", () => postJSON("/admin/api/repos", { repos: changes }));
+  for (const r of Object.keys(current)) {
+    for (const f of Object.keys(FLAGS)) {
+      if (current[r][f] !== saved[r][f]) (changes[r] = changes[r] || {})[f] = current[r][f];
+    }
+  }
+  withBusy($("save-repos"), "Saving…", () => postJSON("/admin/api/repos", { repos: changes }));
 });
 
 $("resync").addEventListener("click", () => {

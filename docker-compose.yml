@@ -92,6 +92,8 @@ services:
     environment:
       - QDRANT_HOST=${QDRANT_HOST:-qdrant}
       - QDRANT_PORT=${QDRANT_PORT:-6333}
+      # Optional: repos to index with CHATBOT_CLONE_TOKEN below. Repos switched
+      # on at /admin are read through the GitHub App and need neither.
       - REPOS=${REPOS:-}
       # Unlike GITHUB_TOKEN/LLM_API_KEY in the jenkins service above, this
       # container never runs untrusted PR code as sibling sh steps - it's a
@@ -103,9 +105,9 @@ services:
       - CHATBOT_CLONE_ROOT=/app/repos
       - CHATBOT_GRAPH_DIR=/app/graphs
       - CHATBOT_DATA_DIR=/app/data
-      # Index every repo in REPOS when the container starts (retries while
+      # Index every enabled repo when the container starts (retries while
       # Qdrant boots), so a fresh install answers questions without a
-      # manual reindex. Set to false to rely only on the merge-to-main trigger.
+      # manual reindex. Set to false to index only when a repo changes.
       - CHATBOT_INDEX_ON_START=${CHATBOT_INDEX_ON_START:-true}
       # The address people open the chatbot at. The admin page registers the
       # GitHub App's URLs from it (sign-in callback = this + /oauth/callback),

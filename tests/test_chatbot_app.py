@@ -275,3 +275,16 @@ def test_healthz_needs_no_login_and_reveals_nothing(client, svc):
     resp = client.get("/healthz")
     assert resp.status_code == 200 and resp.json() == {"ok": True}
     svc.allowed_repos.assert_not_called()
+
+
+def test_repo_switched_on_and_off_while_running():
+    repos = {"org/a"}
+    svc = _services(allowed_repos=MagicMock(return_value={"org/a", "new/repo"}), configured_repos=lambda: repos)
+    c = _login(TestClient(create_public_app(_settings(), svc)))
+    ask = {"repo_id": "new/repo", "question": "what is this?"}
+    assert c.post("/api/ask", json=ask).status_code == 403
+    repos.add("new/repo")
+    assert c.get("/api/me").json()["repos"] == ["new/repo", "org/a"]
+    assert c.post("/api/ask", json=ask).status_code == 200
+    repos.remove("new/repo")
+    assert c.post("/api/ask", json=ask).status_code == 403

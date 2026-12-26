@@ -9,6 +9,7 @@ docs/superpowers/specs/2026-11-28-chatbot-design.md).
 import argparse
 import os
 import re
+import shutil
 import threading
 import uuid
 
@@ -16,8 +17,8 @@ from scripts.ai_review import _REVIEWABLE_PATTERNS, chunk_contains_secret
 from scripts.chatbot_clone import clone_or_pull
 from scripts.chatbot_chunk import chunk_file
 from scripts.chatbot_embed import embed_texts
-from scripts.chatbot_qdrant import ensure_collection, clear_collection, upsert_chunks
-from scripts.chatbot_graph import build_repo_graph
+from scripts.chatbot_qdrant import ensure_collection, clear_collection, drop_collection, upsert_chunks
+from scripts.chatbot_graph import build_repo_graph, remove_repo_graph
 
 _EXTENSIONS = tuple(p[1:] for p in _REVIEWABLE_PATTERNS if p.startswith("*."))
 _BARE_NAMES = tuple(p for p in _REVIEWABLE_PATTERNS if not p.startswith("*."))
@@ -183,6 +184,18 @@ def reindex_repo(repo_id: str, token: str, clone_dir: str, graph_dir: str, qdran
             "chunks_skipped_secret": chunks_skipped_secret,
             "files_pruned_before_graph": files_pruned,
         }
+
+
+def remove_repo(repo_id: str, clone_dir: str, graph_dir: str, qdrant_client) -> None:
+    """Deletes everything indexing created for this repo: vectors, call graph
+    and the clone. Vectors go first, so a failure later never leaves the repo
+    searchable."""
+    repo_id = _validate_repo_id(repo_id)
+    with _get_repo_lock(repo_id):
+        drop_collection(qdrant_client, repo_id)
+        remove_repo_graph(repo_id, graph_dir)
+        if os.path.isdir(clone_dir):
+            shutil.rmtree(clone_dir)
 
 
 def main():

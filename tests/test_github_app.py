@@ -162,3 +162,36 @@ def test_repo_permission(keypair):
     assert client.repo_permission("org/a", "eve", 1) is None        # check failed
     assert client.repo_permission("org/a", "../x", 1) == "none"     # never sent
     assert not any("../x" in url for _, url in fake.calls)
+
+
+# --- chatbot: one repo at a time ---
+
+def test_clone_token_is_limited_to_one_repo_and_read_only(keypair):
+    calls = []
+
+    def request(method, url, token=None, body=None):
+        calls.append((method, url, body))
+        return {"id": 7} if url.endswith("/installation") else {"token": "ghs_x", "expires_at": "2030-01-01T00:00:00Z"}
+
+    c = GitHubAppClient(42, keypair[0], request=request)
+    assert c.clone_token("acme/web") == "ghs_x"
+    assert calls == [
+        ("GET", "https://api.github.com/repos/acme/web/installation", None),
+        ("POST", "https://api.github.com/app/installations/7/access_tokens",
+         {"repositories": ["web"], "permissions": {"contents": "read"}})]
+
+
+def test_installation_is_cached_and_missing_one_is_explained(keypair):
+    calls = []
+
+    def request(method, url, token=None, body=None):
+        calls.append(url)
+        if "gone" in url:
+            raise _http_error(404)
+        return {"id": 7}
+
+    c = GitHubAppClient(42, keypair[0], request=request)
+    assert c.installation_for("acme/web") == c.installation_for("acme/web") == 7
+    assert len(calls) == 1
+    with pytest.raises(GitHubAppError, match="isn't installed on acme/gone"):
+        c.installation_for("acme/gone")

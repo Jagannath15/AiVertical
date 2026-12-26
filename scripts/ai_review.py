@@ -24,7 +24,8 @@ MAX_CALLERS_SHOWN = 10
 
 _REVIEWABLE_PATTERNS = [
     "*.py", "*.js", "*.ts", "*.go", "*.java", "*.rb", "*.c", "*.cpp", "*.cs",
-    "*.php", "*.sh", "Dockerfile", "Jenkinsfile",
+    "*.php", "*.sh", "*.jsx", "*.tsx", "*.dart", "*.kt", "*.swift", "*.rs",
+    "Dockerfile", "Jenkinsfile",
 ]
 
 _VALID_SEVERITIES = {"low", "medium", "high"}

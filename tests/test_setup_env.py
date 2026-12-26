@@ -18,7 +18,7 @@ EXAMPLE = parse_env(EXAMPLE_TEXT)
 def test_generates_secrets_and_uses_git_remote_without_prompts():
     v = resolve_values(EXAMPLE, {}, ask=None, git_repo="acme/app")
     assert v["GH_REPO"] == "acme/app"
-    assert v["REPOS"] == "acme/app"
+    assert v["REPOS"] == ""  # chosen on the admin page
     assert len(v["JENKINS_ADMIN_PASSWORD"]) >= 24
     assert len(v["CHATBOT_SESSION_SECRET"]) >= 32
     assert v["LLM_BASE_URL"] == "https://api.openai.com/v1"
@@ -44,7 +44,7 @@ def test_interactive_answers_and_revalidation():
     answers = {"GH_REPO": iter(["not a repo", "acme/app"]), "CHATBOT_CLONE_TOKEN": iter(["tok"])}
     v = resolve_values(EXAMPLE, {}, ask=lambda k, q, d, s: next(answers[k]) if k in answers else "")
     assert v["GH_REPO"] == "acme/app"
-    assert v["REPOS"] == "acme/app"  # defaults to GH_REPO
+    assert v["REPOS"] == ""
     assert v["CHATBOT_CLONE_TOKEN"] == "tok"
 
 

@@ -195,6 +195,9 @@ docker compose restart jenkins
 
 ### 5a. Create the chatbot's read-only clone PAT
 
+Only for repos listed in `REPOS`. Repos switched on at `/admin` are read through
+the GitHub App and need no PAT.
+
 This token reads every indexed repo **and** answers "can user X see repo Y?",
 so it is a higher-value credential than anything in Phases 1-3. Scope it tightly.
 

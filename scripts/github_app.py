@@ -42,6 +42,7 @@ _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 _APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,33}$")
 # Refresh an installation token this long before GitHub expires it (1 h).
 TOKEN_REFRESH_MARGIN_SECONDS = 5 * 60
+INSTALLATION_CACHE_SECONDS = 5 * 60
 
 
 class GitHubAppError(Exception):
@@ -151,6 +152,7 @@ class GitHubAppClient:
         self._request = request
         self._clock = clock
         self._tokens = {}  # installation_id -> (token, expires_at)
+        self._installation_ids = {}  # repo_id -> (installation_id, expires_at)
         self._lock = threading.Lock()
 
     def _jwt(self) -> str:
@@ -190,6 +192,43 @@ class GitHubAppClient:
             for repo in self.installation_repos(inst["id"]):
                 out[repo] = inst["id"]
         return out
+
+    @staticmethod
+    def _repo_url(repo_id: str) -> str:
+        owner, repo = repo_id.split("/", 1)
+        return f"{API}/repos/{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(repo, safe='')}"
+
+    def installation_for(self, repo_id: str) -> int:
+        """The installation that covers this repo. Raises GitHubAppError when
+        the App isn't installed on it."""
+        with self._lock:
+            cached = self._installation_ids.get(repo_id)
+            if cached and cached[1] > self._clock():
+                return cached[0]
+        try:
+            data = self._request("GET", f"{self._repo_url(repo_id)}/installation", token=self._jwt())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise GitHubAppError(f"the GitHub App isn't installed on {repo_id}") from e
+            raise
+        installation_id = int(data["id"])
+        with self._lock:
+            self._installation_ids[repo_id] = (installation_id, self._clock() + INSTALLATION_CACHE_SECONDS)
+        return installation_id
+
+    def clone_token(self, repo_id: str) -> str:
+        """A token that can only read this one repo. The App itself may also
+        write PR comments and statuses; the clone never needs that."""
+        data = self._request(
+            "POST", f"{API}/app/installations/{self.installation_for(repo_id)}/access_tokens", token=self._jwt(),
+            body={"repositories": [repo_id.split("/", 1)[1]], "permissions": {"contents": "read"}})
+        return data["token"]
+
+    def head_commit(self, repo_id: str):
+        """SHA of the newest commit on the default branch."""
+        data = self._request("GET", f"{self._repo_url(repo_id)}/commits?per_page=1",
+                             token=self.token_for(self.installation_for(repo_id)))
+        return data[0]["sha"] if data else None
 
     def repo_permission(self, repo_id: str, username: str, installation_id: int):
         """The user's permission on the repo ('admin', 'write', 'read', 'none'),

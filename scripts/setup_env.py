@@ -37,10 +37,10 @@ GENERATED = {
 # key -> (question, secret?, required?)
 PROMPTS = {
     "GH_REPO": ("GitHub repo Jenkins scans PRs for (org/repo)", False, True),
-    "REPOS": ("Repos the chatbot indexes, comma-separated org/repo", False, True),
+    "REPOS": ("Repos the chatbot indexes, comma-separated org/repo (blank: choose them on the admin page)", False, False),
     "GITHUB_TOKEN": ("Jenkins' GitHub PAT (classic, `repo` scope) - only used by "
                      "scripts/preflight.py to check it; Jenkins itself stores it as a credential", True, False),
-    "CHATBOT_CLONE_TOKEN": ("Chatbot's read-only fine-grained PAT (Contents: read on the REPOS above)", True, True),
+    "CHATBOT_CLONE_TOKEN": ("Chatbot's read-only fine-grained PAT (only if you listed REPOS above)", True, False),
     "GITHUB_OAUTH_CLIENT_ID": ("GitHub OAuth App client ID (blank: use the admin page's GitHub App)", False, False),
     "GITHUB_OAUTH_CLIENT_SECRET": ("GitHub OAuth App client secret (blank: use the admin page's GitHub App)", True, False),
     "CHATBOT_PUBLIC_URL": ("URL people open the chatbot at", False, True),
@@ -104,8 +104,6 @@ def resolve_values(example: dict, existing: dict, ask=None, git_repo=None) -> di
         default = "" if is_placeholder(example_value) else example_value
         if key == "GH_REPO" and git_repo:
             default = git_repo
-        if key == "REPOS":
-            default = result.get("GH_REPO", "") or default
         if ask is not None and key in PROMPTS:
             question, secret, _ = PROMPTS[key]
             while True:

@@ -22,7 +22,7 @@ def test_load_settings_parses_and_normalizes():
     assert s.reindex_secret == ""
 
 
-@pytest.mark.parametrize("key", ["REPOS", "CHATBOT_CLONE_TOKEN", "CHATBOT_SESSION_SECRET"])
+@pytest.mark.parametrize("key", ["CHATBOT_CLONE_TOKEN", "CHATBOT_SESSION_SECRET"])
 def test_load_settings_refuses_to_start_without_required(key):
     env = dict(ENV)
     env[key] = ""
@@ -57,39 +57,76 @@ def test_load_settings_rejects_invalid_repo_id():
         load_settings(dict(ENV, REPOS="org/../x"))
 
 
-# --- index_all_on_start ---
+def test_repos_and_clone_token_are_optional_together():
+    assert load_settings(dict(ENV, REPOS="", CHATBOT_CLONE_TOKEN="")).repos == []
 
-from scripts.chatbot_server import index_all_on_start
+
+# --- build_services: App repos next to REPOS ---
+
+class FakeAdmin:
+    def __init__(self, repos, permission="read"):
+        self.repos, self.permission, self.index_jobs = set(repos), permission, None
+        self.cloned = []
+
+    def chat_repos(self):
+        return set(self.repos)
+
+    def client(self):
+        return self
+
+    def installation_for(self, repo_id):
+        return 7
+
+    def clone_token(self, repo_id):
+        self.cloned.append(repo_id)
+        return "app-token"
+
+    def repo_permission(self, repo_id, username, installation_id):
+        if isinstance(self.permission, Exception):
+            raise self.permission
+        return self.permission
 
 
-def test_index_on_start_indexes_every_repo():
+@pytest.fixture
+def built(monkeypatch, tmp_path):
+    import scripts.chatbot_index_jobs as index_jobs
+    import scripts.chatbot_indexer as indexer
+    import scripts.chatbot_server as server
+    pytest.importorskip("qdrant_client")
     seen = []
-    result = index_all_on_start(["a/x", "b/y"], lambda r: seen.append(r) or {"n": 1}, sleep=lambda s: None)
-    assert seen == ["a/x", "b/y"]
-    assert result == {"a/x": {"n": 1}, "b/y": {"n": 1}}
+    monkeypatch.setattr(index_jobs.IndexJobs, "start_checking", lambda *a, **k: None)
+    monkeypatch.setattr(indexer, "reindex_repo",
+                        lambda repo, token, *a, **k: seen.append((repo, token)) or {"files_indexed": 1})
+    monkeypatch.setattr(server, "has_repo_access", lambda repo, user, pat: pat == "pat" and repo == "org/a")
+
+    def build(admin):
+        services, jobs = server.build_services(
+            load_settings(ENV), admin, env={**ENV, "CHATBOT_CLONE_ROOT": str(tmp_path), "CHATBOT_GRAPH_DIR": str(tmp_path)})
+        return services, jobs, seen
+    return build
 
 
-def test_index_on_start_retries_with_backoff_then_succeeds():
-    calls, sleeps = [], []
-
-    def flaky(repo):
-        calls.append(repo)
-        if len(calls) < 3:
-            raise ConnectionError("qdrant not ready")
-        return {"n": 2}
-
-    result = index_all_on_start(["a/x"], flaky, attempts=5, first_delay=5, sleep=sleeps.append)
-    assert result == {"a/x": {"n": 2}}
-    assert sleeps == [5, 10]
+def test_app_repos_use_app_tokens_and_env_repos_keep_the_pat(built):
+    admin = FakeAdmin({"acme/web"})
+    services, jobs, seen = built(admin)
+    assert services.configured_repos() == {"org/a", "org/b", "acme/web"}
+    for repo in ("org/a", "acme/web"):
+        services.reindex(repo)
+    while jobs.run_next():
+        pass
+    assert seen == [("org/a", "pat"), ("acme/web", "app-token")]
+    assert admin.cloned == ["acme/web"] and admin.index_jobs is jobs
 
 
-def test_index_on_start_gives_up_on_one_repo_but_continues():
-    def reindex(repo):
-        if repo == "bad/repo":
-            raise RuntimeError("clone failed")
-        return {"n": 1}
+def test_access_to_app_repos_is_checked_through_the_app(built):
+    admin = FakeAdmin({"acme/web"})
+    services, _, _ = built(admin)
+    assert services.allowed_repos("alice") == {"org/a", "acme/web"}
+    admin.repos.add("acme/api")  # switched on while running: no 15-minute wait
+    assert services.allowed_repos("alice") == {"org/a", "acme/web", "acme/api"}
 
-    sleeps = []
-    result = index_all_on_start(["bad/repo", "good/repo"], reindex, attempts=3, sleep=sleeps.append)
-    assert result == {"bad/repo": None, "good/repo": {"n": 1}}
-    assert len(sleeps) == 2
+
+@pytest.mark.parametrize("permission", ["none", None, RuntimeError("GitHub down")])
+def test_app_repo_access_fails_closed(built, permission):
+    services, _, _ = built(FakeAdmin({"acme/web"}, permission))
+    assert services.allowed_repos("alice") == {"org/a"}

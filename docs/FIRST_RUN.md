@@ -49,6 +49,9 @@ Details: MANUAL_STEPS §1.
 
 ## 2. Chatbot's read-only GitHub token (fine-grained PAT)
 
+**Not needed if you'll choose the chatbot's repos on the admin page** (see
+[`GUIDE.md`](GUIDE.md), Step 3): leave `REPOS` and `CHATBOT_CLONE_TOKEN` blank.
+
 GitHub → Settings → Developer settings → Personal access tokens →
 **Fine-grained tokens** → Generate new token.
 

@@ -4,6 +4,23 @@ Running log of choices and trade-offs. Most recent first.
 
 ---
 
+## 2026-12-26 — Admin page, part 3: the chatbot reads repos through the GitHub App
+
+**Context:** The chatbot still needed its own hand-made token (`CHATBOT_CLONE_TOKEN`) and a fixed repo list (`REPOS`), read once at startup.
+
+**Decision:**
+- Each repo on the admin page has a **Chatbot** switch next to PR review. `REPOS` and `CHATBOT_CLONE_TOKEN` are optional. Repos in `REPOS` keep using the PAT, and their switch is locked on.
+- **Cloning** uses a new 1-hour token per run, limited to that one repo and `contents: read`. The App's normal token could also write PR comments on every installed repo.
+- **Access checks** for those repos go through the App too. Failures still count as no access. The per-user cache is ignored when the repo list changes, so a new repo shows up at once.
+- **One indexing queue** (`chatbot_index_jobs.py`), one job at a time, for startup, Jenkins' trigger and the admin page.
+- **New commits:** only repos with PR review on have a Jenkins job to report merges, so the chatbot also compares each App repo's newest commit with the indexed one every 5 minutes.
+- **More languages:** any repo can be picked now, so the AI review and the chatbot also read `.jsx`, `.tsx`, `.dart`, `.kt`, `.swift` and `.rs`. Indexing a Flutter app had covered only its C++ and JavaScript files.
+- **Switching off** closes access immediately, then deletes the repo's vectors, call graph and clone.
+
+**Trade-offs:** Removing a repo from the App on GitHub, without switching it off here first, blocks all questions about it but leaves its index on the server. Index status is in memory, so it is empty after a restart until indexing runs again. For a **public** repo, anyone who can sign in may ask (see the note on public repos below).
+
+---
+
 ## 2026-12-12 — Admin page, part 2: pick repos, Jenkins sets itself up
 
 **Context:** With the GitHub App installed on repos, each one still needed a Jenkins job, credentials, and its own copy of the Jenkinsfile and `scripts/`. The pipeline ran `scripts/` from the checked-out repo, so only AiVertical itself could be reviewed.

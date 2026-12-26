@@ -68,15 +68,21 @@ class Services:
     embed_question: Callable[[str], list]          # text -> vector
     search: Callable[[str, list, int], list]       # repo_id, vector, limit -> chunks
     graph_query: Callable[[str, str, str], Optional[str]]  # repo_id, kind, ident
-    reindex: Callable[[str], dict]                 # repo_id -> stats
+    reindex: Callable[[str], object]               # repo_id -> queued or done
     llm: Optional[Callable] = None
     llm_stream: Optional[Callable] = None
+    # Repos open to questions right now; None = Settings.repos, fixed.
+    configured_repos: Optional[Callable[[], set]] = None
 
 
 class AskRequest(BaseModel):
     repo_id: str
     question: str
     mode: str = "explain"
+
+
+def _configured(settings: Settings, services: Services) -> set:
+    return set(services.configured_repos() if services.configured_repos else settings.normalized_repos)
 
 
 def _current_user(request: Request) -> str:
@@ -99,12 +105,11 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
         same_site="lax",
         https_only=settings.public_url.startswith("https://"),
     )
-    configured = set(settings.normalized_repos)
 
     def user_repos(user: str) -> set:
-        # Intersection, recomputed per request: a repo dropped from REPOS
+        # Intersection, recomputed per request: a repo switched off
         # stops being askable immediately, whatever the cache says.
-        return set(services.allowed_repos(user)) & configured
+        return set(services.allowed_repos(user)) & _configured(settings, services)
 
     @app.get("/healthz")
     def healthz():
@@ -225,11 +230,11 @@ def create_public_app(settings: Settings, services: Services, admin=None) -> Fas
 
 def create_internal_app(settings: Settings, services: Services) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    configured = set(settings.normalized_repos)
 
     def run_reindex(repo_id: str) -> None:
         try:
-            log.info("reindex %s finished: %s", repo_id, services.reindex(repo_id))
+            services.reindex(repo_id)
+            log.info("reindex %s requested", repo_id)
         except Exception:
             log.exception("reindex %s failed", repo_id)
 
@@ -243,8 +248,8 @@ def create_internal_app(settings: Settings, services: Services) -> FastAPI:
         if not hmac.compare_digest(x_reindex_secret.encode(), settings.reindex_secret.encode()):
             raise HTTPException(status_code=401, detail="bad reindex secret")
         repo_id = f"{owner}/{repo}".lower()
-        if repo_id not in configured:
-            raise HTTPException(status_code=404, detail="repository is not configured in REPOS")
+        if repo_id not in _configured(settings, services):
+            raise HTTPException(status_code=404, detail="the chatbot is not enabled for this repository")
         background.add_task(run_reindex, repo_id)
         return {"accepted": repo_id}
 

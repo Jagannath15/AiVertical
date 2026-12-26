@@ -13,6 +13,7 @@ entirely separate store without depending on an undocumented CGC flag.
 """
 import os
 import re
+import shutil
 import subprocess
 
 # Minimal allowlist, not a copy of the whole environment: CGC is an Alpha-
@@ -37,6 +38,12 @@ def build_repo_graph(repo_id: str, repo_path: str, graph_dir: str) -> str:
     graph_path = os.path.join(graph_dir, _repo_path_component(repo_id))
     _run_codegraphcontext(repo_path, graph_path)
     return graph_path
+
+
+def remove_repo_graph(repo_id: str, graph_dir: str) -> None:
+    graph_path = os.path.join(graph_dir, _repo_path_component(repo_id))
+    if os.path.isdir(graph_path):
+        shutil.rmtree(graph_path)
 
 
 # Structural queries the chatbot can make, mapped to `cgc analyze <sub>`.
