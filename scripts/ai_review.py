@@ -26,6 +26,9 @@ TOTAL_BUDGET_SECONDS = 900
 DEFAULT_RATE_LIMIT_WAIT_SECONDS = 20
 MIN_LINES_TO_SPLIT = 20
 MAX_CALLERS_SHOWN = 10
+# Sent on every LLM request. Some providers (e.g. Groq, behind Cloudflare)
+# reject urllib's default "Python-urllib/x.y" agent with 403 / error 1010.
+LLM_USER_AGENT = "AiVertical/1.0"
 
 _REVIEWABLE_PATTERNS = [
     "*.py", "*.js", "*.ts", "*.go", "*.java", "*.rb", "*.c", "*.cpp", "*.cs",
@@ -330,7 +333,8 @@ def call_llm(prompt: str, base_url: str, model: str, api_key: str, timeout: int 
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "User-Agent": LLM_USER_AGENT},
         method="POST",
     )
     try:
